@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#09090b" />
+<title>AnchoText</title>
+<link rel="manifest" href="manifest.json" />
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+<link rel="apple-touch-icon" href="icons/icon-192.png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body data-theme="amoled">
+
+<!-- ========== SCREENS ========== -->
+<main id="app">
+
+  <!-- LIBRARY -->
+  <section class="screen active" id="screen-library">
+    <header class="screen-header"><h1 data-i18n="library">Library</h1></header>
+    <div id="library-list"></div>
+    <div id="library-empty" class="empty-state" hidden>
+      <svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+      <p data-i18n="no_texts">No texts yet.</p>
+    </div>
+  </section>
+
+  <!-- READ -->
+  <section class="screen" id="screen-read">
+    <header class="screen-header"><h1 data-i18n="read">Read</h1></header>
+    <div id="read-recent"></div>
+  </section>
+
+  <!-- QUIZ -->
+  <section class="screen" id="screen-quiz">
+    <header class="screen-header"><h1 data-i18n="quiz">Quiz</h1></header>
+    <div id="quiz-setup"></div>
+    <div id="quiz-active" hidden></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="screen" id="screen-settings">
+    <header class="screen-header"><h1 data-i18n="settings">Settings</h1></header>
+    <div id="settings-content"></div>
+  </section>
+
+</main>
+
+<!-- ========== FAB ========== -->
+<button id="fab-add" aria-label="Add text">
+  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+</button>
+
+<!-- ========== BOTTOM TABS ========== -->
+<nav class="tab-bar">
+<button class="tab active" data-tab="library" aria-label="Library">
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect width="8" height="18" x="3" y="3" rx="1"/>
+    <path d="M7 3v18"/>
+    <path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/>
+  </svg>
+  <span data-i18n="library">Library</span>
+</button>
+
+<button class="tab" data-tab="read" aria-label="Read">
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 5v16"/>
+    <path d="M16 13h2"/>
+    <path d="M16 9h2"/>
+    <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/>
+    <path d="M6 13h2"/>
+    <path d="M6 9h2"/>
+  </svg>
+  <span data-i18n="read">Read</span>
+</button>
+
+<button class="tab" data-tab="quiz" aria-label="Quiz">
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect width="18" height="18" x="3" y="3" rx="2"/>
+    <path d="m16 9-5.5 5.5L8 12"/>
+  </svg>
+  <span data-i18n="quiz">Quiz</span>
+</button>
+
+  <button class="tab" data-tab="settings" aria-label="Settings">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    <span data-i18n="settings">Settings</span>
+  </button>
+</nav>
+
+<!-- ========== READER VIEW ========== -->
+<div id="reader-view" class="hidden" aria-hidden="true">
+  <div class="reader-top">
+    <button class="icon-btn" id="reader-close" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <div id="reader-title" class="reader-title"></div>
+    <button class="icon-btn" id="reader-settings-btn" aria-label="Reader settings">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7"/></svg>
+    </button>
+  </div>
+
+  <div id="reader-content"></div>
+
+  <!-- PLAYER BAR + consolidated toolbar (all toggles live here now) -->
+  <div class="player-bar">
+    <button class="icon-btn" id="btn-prev" aria-label="Previous">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+    </button>
+    <button class="play-btn" id="btn-play" aria-label="Play">
+      <svg id="icon-play" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+      <svg id="icon-pause" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" stroke="none" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-next" aria-label="Next">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+    </button>
+    <button class="speed-btn" id="speed-btn" aria-label="Speed">1.0x</button>
+
+    <!-- Consolidated toolbar: the three tool buttons moved here
+         from the old bottom bar + language-specific chips -->
+    <div class="text-toggles" id="text-toggles">
+      <button class="toggle-chip tool-chip" id="btn-translation" type="button" aria-label="Toggle Translation" data-i18n-title="show_translation">
+        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
+      </button>
+      <button class="toggle-chip tool-chip" id="btn-transcription" type="button" aria-label="Toggle Transcription">
+        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7 4H4v16h3"/>
+          <path d="M17 4h3v16h-3"/>
+          <path d="M14.5 16v-4.5a2.5 2.5 0 0 0-5 0"/>
+          <path d="M14.5 13.5H11a2 2 0 0 0 0 4h3.5"/>
+        </svg>
+      </button>
+
+      <button class="toggle-chip tool-chip" id="btn-highlight" type="button" aria-label="Highlight Vocabulary" data-i18n-title="highlight_vocab">
+        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+      </button>
+      <span class="lang-toggles" id="lang-toggles"></span>
+    </div>
+  </div>
+
+  <!-- READER SETTINGS PANEL (compact popover) -->
+  <div id="reader-settings-panel" hidden>
+    <div class="rsp-head">
+      <span data-i18n="reader_settings">Reader settings</span>
+      <button class="icon-btn-sm" id="rsp-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div id="rsp-body"></div>
+  </div>
+</div>
+
+<!-- ========== WORD SHEET ========== -->
+<div id="word-sheet-backdrop" hidden></div>
+<div id="word-sheet" hidden aria-hidden="true">
+  <div id="word-sheet-body"></div>
+</div>
+
+<!-- ========== FALLBACK MENU ========== -->
+<div id="fallback-menu-backdrop" hidden></div>
+<div id="fallback-menu" hidden aria-hidden="true">
+  <div id="fallback-word" class="word-title"></div>
+  <div id="fallback-hint" class="settings-item-sub"></div>
+  <div class="fallback-actions">
+    <button class="btn btn-secondary" id="fb-dict-app" data-i18n="open_dictionary_app">Dictionary app</button>
+    <button class="btn btn-primary" id="fb-web" data-i18n="open_online">Online service</button>
+    <button class="btn btn-ghost" id="fb-share" data-i18n="share">Share</button>
+  </div>
+</div>
+
+<!-- ========== SELECTION POPUP ========== -->
+<div id="sel-popup" hidden>
+  <button class="sel-btn" data-act="lookup" data-i18n="lookup">Look up</button>
+  <button class="sel-btn" data-act="share" data-i18n="share">Share</button>
+  <button class="sel-btn" data-act="copy" data-i18n="copy">Copy</button>
+  <button class="sel-btn" data-act="add" data-i18n="add_to_study">Add</button>
+</div>
+
+<!-- ========== MODAL ========== -->
+<div id="modal-backdrop" hidden></div>
+<div id="modal" hidden aria-hidden="true">
+  <div id="modal-title"></div>
+  <div id="modal-body"></div>
+  <div id="modal-footer"></div>
+</div>
+
+<!-- ========== TOAST ========== -->
+<div id="toast" hidden></div>
+
+<!-- ========== MODULES (order matters) ========== -->
+<script src="js/i18n.js"></script>
+<script src="js/flags.js"></script>
+<script src="js/core.js"></script>
+<script src="js/sheetio.js"></script>
+<script src="js/library.js"></script>
+<script src="js/read.js"></script>
+<script src="js/quiz.js"></script>
+<script src="js/settings.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

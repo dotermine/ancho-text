@@ -1,0 +1,700 @@
+/* ============================================================
+   AnchoText v4.3 — core module
+   Constants, state, DB, SRS engine, speech, settings, backup,
+   navigation, modal, dictionary deep links, SearchSelect.
+   Loaded after js/i18n.js and js/flags.js, before tab modules.
+
+   v4.3: alphabetically sorted language list, multi-transcription
+   helpers (trTypeLabel / normalizeTextJSON), robust speech
+   state handling, native-language + transcription-mode settings.
+   ============================================================ */
+
+/* ---------- Supported text (content) languages ----------
+   Kept alphabetically sorted by English name; UI pickers also
+   re-sort by the localized display name (sortedTextLanguages). */
+const TEXT_LANGUAGES = [
+  ["az", "Azerbaijani"], ["sq", "Albanian"], ["en", "English"], ["ar", "Arabic"], ["hy", "Armenian"], ["as", "Assamese"],
+  ["be", "Belarusian"], ["bn", "Bengali"], ["my", "Burmese"], ["bg", "Bulgarian"], ["bs", "Bosnian"], ["bho", "Bhojpuri"],
+  ["hu", "Hungarian"], ["vi", "Vietnamese"], ["el", "Greek"], ["ka", "Georgian"], ["gu", "Gujarati"], ["da", "Danish"],
+  ["dv", "Divehi"], ["id", "Indonesian"], ["es", "Spanish"], ["it", "Italian"], ["kn", "Kannada"], ["ca", "Catalan"],
+  ["ky", "Kyrgyz"], ["zh", "Chinese (Mandarin)"], ["ko", "Korean"], ["km", "Khmer"], ["lo", "Lao"], ["lv", "Latvian"],
+  ["lt", "Lithuanian"], ["mk", "Macedonian"], ["mg", "Malagasy"], ["ml", "Malayalam"], ["mr", "Marathi"], ["mn", "Mongolian"],
+  ["de", "German"], ["ne", "Nepali"], ["nl", "Dutch"], ["nb", "Norwegian"], ["or", "Odia"], ["fa", "Persian"],
+  ["pl", "Polish"], ["pt", "Portuguese"], ["ps", "Pashto"], ["ro", "Romanian"], ["ru", "Russian"], ["sh", "Serbo-Croatian"],
+  ["si", "Sinhala"], ["sk", "Slovak"], ["sl", "Slovenian"], ["sw", "Swahili"], ["tg", "Tajik"], ["th", "Thai"],
+  ["ta", "Tamil"], ["te", "Telugu"], ["tr", "Turkish"], ["uz", "Uzbek"], ["uk", "Ukrainian"], ["ur", "Urdu"],
+  ["fi", "Finnish"], ["fr", "French"], ["ha", "Hausa"], ["hi", "Hindi"], ["hr", "Croatian"], ["cs", "Czech"],
+  ["sv", "Swedish"], ["et", "Estonian"]
+].sort((a, b) => a[1].localeCompare(b[1], "en"));
+const TEXT_LANG_SET = new Set(TEXT_LANGUAGES.map(l => l[0]));
+
+/* ---------- Supported interface languages ---------- */
+const UI_LANGS = ["en", "zh", "hi", "es", "ar", "fr", "ja", "de", "ru"];
+const UI_LANG_NAMES = { en: "English", zh: "中文", hi: "हिन्दी", es: "Español", ar: "العربية", fr: "Français", ja: "日本語", de: "Deutsch", ru: "Русский" };
+
+/* ---------- Dictionary apps (native URI deep links) ----------
+   These launch the installed dictionary / translator apps
+   directly instead of opening a website. */
+const DICT_APP_PRESETS = [
+  { id: "apple-dict", name: "Apple Dictionary", url: "dict://{word}" },
+  { id: "google-translate-app", name: "Google Translate (app)", url: "googletranslate://?sl={src}&tl={tgt}&text={word}" },
+  { id: "ms-translator-app", name: "Microsoft Translator (app)", url: "microsofttranslator://translate?from={src}&to={tgt}&text={word}" }
+];
+/* Old (v4.1) app-preset ids pointed at web URLs — remap them to the new deep links. */
+const LEGACY_APP_PRESET_MAP = {
+  google: "google-translate-app", yandex: "google-translate-app", microsoft: "ms-translator-app",
+  deepl: "google-translate-app", promt: "google-translate-app", itranslate: "google-translate-app"
+};
+
+/* ---------- Online services (web fallback) ---------- */
+const ONLINE_PRESETS = [
+  { id: "yandex", name: "Yandex Translate", url: "https://translate.yandex.com/?source_lang={src}&target_lang={tgt}&text={word}" },
+  { id: "google", name: "Google Translate", url: "https://translate.google.com/?sl={src}&tl={tgt}&text={word}&op=translate" },
+  { id: "deepl", name: "DeepL", url: "https://www.deepl.com/translator#{src}/{tgt}/{word}" },
+  { id: "reverso", name: "Reverso Context", url: "https://context.reverso.net/translation/{src}-{tgt}/{word}" },
+  { id: "promt", name: "PROMT.one", url: "https://www.translate.ru/translation/{src}-{tgt}/{word}" }
+];
+
+/* ---------- Defaults for per-section reset ---------- */
+const DEFAULTS = {
+  general: { theme: "amoled", accent: "#3B82F6", uiLang: "en", nativeLang: "" },
+  text: {
+    fontSize: 21, fontFamily: "serif", lineHeight: 1.7, paraSpacing: 22, textAlign: "left",
+    showTranslation: true, highlightVocabulary: true, trActive: [0, 1]
+  },
+  dict: { externalDictAppPreset: "google-translate-app", externalWebPreset: "google", externalDictAppCustom: [], externalWebCustom: [] },
+  speech: { ttsVoiceURI: "", speed: 1 }
+};
+
+/* ---------- DB ---------- */
+class DB {
+  constructor() { this.db = null; this.DB_NAME = "AnchoTextDB"; this.VERSION = 2; this.STORES = ["texts", "cards", "backups", "settings"]; }
+  open() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(this.DB_NAME, this.VERSION);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        this.STORES.forEach((name) => {
+          if (!db.objectStoreNames.contains(name)) {
+            if (name === "settings") db.createObjectStore(name, { keyPath: "key" });
+            else db.createObjectStore(name, { keyPath: "id" });
+          }
+        });
+      };
+      req.onsuccess = (e) => { this.db = e.target.result; resolve(this.db); };
+      req.onerror = () => reject(req.error);
+    });
+  }
+  _tx(name, mode = "readonly") { return this.db.transaction(name, mode).objectStore(name); }
+  getAll(name) { return new Promise((res, rej) => { const r = this._tx(name).getAll(); r.onsuccess = () => res(r.result || []); r.onerror = () => rej(r.error); }); }
+  get(name, key) { return new Promise((res, rej) => { const r = this._tx(name).get(key); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+  put(name, value) { return new Promise((res, rej) => { const r = this._tx(name, "readwrite").put(value); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+  delete(name, key) { return new Promise((res, rej) => { const r = this._tx(name, "readwrite").delete(key); r.onsuccess = () => res(); r.onerror = () => rej(r.error); }); }
+  clear(name) { return new Promise((res, rej) => { const r = this._tx(name, "readwrite").clear(); r.onsuccess = () => res(); r.onerror = () => rej(r.error); }); }
+}
+
+/* ---------- SRS (SM-2) ---------- */
+const SM2 = {
+  review(card, quality) {
+    let { interval, easeFactor, repetitions } = card;
+    const now = Date.now();
+    const DAY = 24 * 60 * 60 * 1000;
+    const MIN = 60 * 1000;
+    let nextReview;
+    if (quality === 0) { repetitions = 0; interval = 0; nextReview = now + MIN; }
+    else if (quality === 3) { if (repetitions === 0) interval = 1; else interval = Math.max(1, Math.round(interval * 1.2)); repetitions += 1; nextReview = now + interval * DAY; }
+    else if (quality === 4) { if (repetitions === 0) interval = 1; else if (repetitions === 1) interval = 3; else interval = Math.round(interval * 2.5); repetitions += 1; nextReview = now + interval * DAY; }
+    else { if (repetitions === 0) interval = 4; else interval = Math.round(interval * 3.5); repetitions += 1; nextReview = now + interval * DAY; }
+    easeFactor = easeFactor + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02));
+    if (easeFactor < 1.3) easeFactor = 1.3;
+    return { ...card, interval, easeFactor: Math.round(easeFactor * 100) / 100, repetitions, nextReview };
+  }
+};
+
+/* ---------- Global state ---------- */
+const state = {
+  db: new DB(),
+  texts: [],
+  cards: [],
+  settings: {
+    theme: "amoled",
+    accent: "#3B82F6",
+    fontSize: 21,
+    fontFamily: "serif",
+    lineHeight: 1.7,
+    paraSpacing: 22,
+    textAlign: "left",
+    showTranslation: true,
+    /* Active transcription indices into the text's "tr" array */
+    trActive: [0, 1],
+    highlightVocabulary: true,
+    uiLang: "en",
+    nativeLang: "",
+    speed: 1,
+    ttsVoiceURI: "",
+    frontFields: ["word"],
+    backFields: ["wordTranslation", "sentence", "sentenceTranslation"],
+    /* Quiz study-material selection: { all: true } → every saved word;
+       { all: false, ids: [...] } → the explicit word card ids. */
+    quizCardSel: { all: true, ids: [] },
+    externalDictAppPreset: "google-translate-app",
+    externalWebPreset: "google",
+    externalDictAppCustom: [],
+    externalWebCustom: []
+  },
+  currentReader: null,
+  quiz: { state: "setup", queue: [], current: null, revealed: false, filterLang: null, reviewedCount: 0 },
+  speech: { synth: window.speechSynthesis, voices: [], speaking: false }
+};
+
+/* ---------- Helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+const esc = (str) => String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function langName(code) {
+  if (!code) return "Unknown";
+  const c = String(code).split("-")[0].toLowerCase();
+  try {
+    const dn = new Intl.DisplayNames([state?.settings?.uiLang || "en"], { type: "language" });
+    const name = dn.of(c);
+    if (name && name.toLowerCase() !== c) return name;
+  } catch { /* fall through */ }
+  const entry = TEXT_LANGUAGES.find(l => l[0] === c);
+  return entry ? entry[1] : code.toUpperCase();
+}
+
+/* Language list sorted alphabetically by the LOCALIZED display
+   name — used by every language picker in the app (import wizard,
+   settings), so lists stay alphabetical in any UI language. */
+function sortedTextLanguages() {
+  return TEXT_LANGUAGES
+    .map(([code, name]) => ({ code, name, label: langName(code) }))
+    .sort((a, b) => a.label.localeCompare(b.label, state?.settings?.uiLang || "en", { sensitivity: "base" }));
+}
+
+/* ---------- Transcription type labels (root "tr" values) ---------- */
+const TR_TYPE_LABELS = {
+  ipa: "IPA (МФА)",
+  pinyin: "Pinyin",
+  kana: "Hiragana",
+  romaji: "Romaji",
+  romaja: "Romaja",
+  cyrillic: "Cyrillic",
+  default: "Transcription"
+};
+
+function trTypeLabel(type) {
+  const k = String(type || "").trim().toLowerCase();
+  if (TR_TYPE_LABELS[k]) return TR_TYPE_LABELS[k];
+  const s = String(type || "").trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Transcription";
+}
+
+/* ---------- Punctuation stripping for tapped words ---------- */
+function stripWordPunct(s) {
+  const out = String(s || "").replace(/^[\s\p{P}\p{S}\p{Cf}]+|[\s\p{P}\p{S}\p{Cf}]+$/gu, "");
+  return out.trim();
+}
+
+/* ============================================================
+   normalizeTextJSON — canonical v4.3 multi-transcription format
+   { tr: string[], s: [[src, tr[], tgt]], w: [[word, tr[], tgt]] }
+
+   Backward compatibility (legacy v4.2 data):
+   - "tr" missing                → tr = ["default"]
+   - w item[1] is a string       → converted to [item[1]]
+   - s pair[1] is a string       → legacy [sentence, translation]:
+                                   transcription becomes [] and the
+                                   string moves to the translation slot
+   ============================================================ */
+function normalizeTextJSON(data) {
+  const out = { tr: [], s: [], w: [] };
+  if (!data || typeof data !== "object") return out;
+
+  if (Array.isArray(data.tr)) {
+    out.tr = data.tr.map(x => String(x ?? "").trim()).filter(Boolean);
+  } else {
+    out.tr = ["default"]; /* legacy data without the root "tr" array */
+  }
+
+  if (Array.isArray(data.s)) {
+    out.s = data.s.map(pair => {
+      if (!Array.isArray(pair)) return ["", [], ""];
+      const main = String(pair[0] ?? "");
+      if (Array.isArray(pair[1])) {
+        return [main, pair[1].map(x => String(x ?? "")), String(pair[2] ?? "")];
+      }
+      if (typeof pair[1] === "string") {
+        /* legacy [sentence, translation] pair */
+        return [main, [], pair[1]];
+      }
+      return [main, [], String(pair[2] ?? "")];
+    });
+  }
+
+  if (Array.isArray(data.w)) {
+    out.w = data.w.map(item => {
+      if (!Array.isArray(item)) return ["", [], ""];
+      const word = String(item[0] ?? "");
+      let trs;
+      if (Array.isArray(item[1])) trs = item[1].map(x => String(x ?? ""));
+      else if (typeof item[1] === "string" && item[1] !== "") trs = [item[1]]; /* legacy transcription string → array */
+      else trs = [];
+      return [word, trs, String(item[2] ?? "")];
+    });
+  }
+
+  return out;
+}
+
+const fmtDate = (ts) => ts ? new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+
+function toast(msg, duration = 2400) {
+  const el = $("#toast"); el.textContent = msg; el.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => { el.hidden = true; }, duration);
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/* Open an external target: http(s) in a new tab, native schemes (deep links) in place. */
+function openExternal(url) {
+  if (!url) return;
+  if (/^https?:\/\//i.test(url)) { window.open(url, "_blank", "noopener"); return; }
+  // Native URI scheme (dict://, googletranslate://, microsofttranslator://, custom…) —
+  // navigated in-place so the OS can hand it to the installed app.
+  try { window.location.href = url; }
+  catch { try { window.open(url, "_blank"); } catch { /* ignore */ } }
+}
+
+/* ---------- Speech ---------- */
+const Speech = {
+  loadVoices() { state.speech.voices = state.speech.synth.getVoices() || []; },
+  pickVoice(langCode) {
+    const voices = state.speech.voices; if (!voices.length) return null;
+    if (state.settings.ttsVoiceURI) {
+      const selected = voices.find(v => v.voiceURI === state.settings.ttsVoiceURI);
+      if (selected) { const prefix = langCode.split("-")[0].toLowerCase(); if (selected.lang.toLowerCase().startsWith(prefix)) return selected; }
+    }
+    const exact = voices.find(v => v.lang.toLowerCase() === langCode.toLowerCase()); if (exact) return exact;
+    const prefix = langCode.split("-")[0].toLowerCase();
+    return voices.find(v => v.lang.toLowerCase().startsWith(prefix)) || null;
+  },
+  hasVoice(langCode) { return !!this.pickVoice(langCode); },
+  speak(text, langCode, { rate = 1, onEnd, onBoundary, onError } = {}) {
+    this.cancel();
+    if (!("speechSynthesis" in window)) { onError?.(new Error("no synth")); return; }
+    const voice = this.pickVoice(langCode); if (!voice) { onError?.(new Error("no voice")); return; }
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = voice; u.lang = voice.lang; u.rate = rate;
+    /* Some engines fire both onend and onerror for the same utterance —
+       settle once so the reader's state machine stays consistent. */
+    let settled = false;
+    const settle = (cb, e) => { if (settled) return; settled = true; state.speech.speaking = false; cb?.(e); };
+    if (onEnd) u.onend = (e) => settle(onEnd, e);
+    if (onError) u.onerror = (e) => settle(onError, e);
+    if (onBoundary) u.onboundary = onBoundary;
+    state.speech.speaking = true;
+    try { state.speech.synth.speak(u); }
+    catch (err) { settled = true; state.speech.speaking = false; onError?.(err); }
+  },
+  /* Cancel unconditionally: a conditional cancel can leave stale
+     utterances in the queue and corrupt the next speak() call. */
+  cancel() {
+    try { if (state.speech.synth) state.speech.synth.cancel(); } catch { /* ignore */ }
+    state.speech.speaking = false;
+  }
+};
+
+/* ---------- TTS cross-platform system settings ---------- */
+const TTS = {
+  openSystemSettings() {
+    const ua = navigator.userAgent || "";
+    const platform = navigator.platform || "";
+    const isAndroid = /Android/i.test(ua);
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isMac = /Mac/.test(platform) && !isIOS;
+    const isWindows = /Win/.test(platform);
+    const isLinux = /Linux/.test(platform) && !isAndroid;
+
+    const instructions = {
+      android: "Settings → System → Languages & input → Text-to-speech output",
+      ios: "Settings → Accessibility → Spoken Content → Voices",
+      mac: "System Settings → Accessibility → Spoken Content → System Voice",
+      windows: "Settings → Time & Language → Speech → Manage voices",
+      linux: "Install speech-dispatcher and voices via your package manager (e.g. espeak-ng, speech-dispatcher)"
+    };
+
+    let deepLink = null;
+    if (isAndroid) deepLink = "intent:#Intent;action=com.android.settings.TTS_SETTINGS;end";
+    if (isIOS) deepLink = "App-Prefs:TextToSpeech";
+
+    if (deepLink) {
+      try { window.location.href = deepLink; }
+      catch { try { window.open(deepLink, "_blank"); } catch { /* ignore */ } }
+    }
+
+    let msg = "";
+    if (isAndroid) msg = instructions.android;
+    else if (isIOS) msg = instructions.ios;
+    else if (isMac) msg = instructions.mac;
+    else if (isWindows) msg = instructions.windows;
+    else if (isLinux) msg = instructions.linux;
+    else msg = instructions.android + " / " + instructions.ios;
+    toast(msg, 6000);
+  }
+};
+
+/* ---------- Tokenizer / sentence splitter / language detection ---------- */
+function tokenize(text, langCode) {
+  const tokens = [];
+  try {
+    const seg = new Intl.Segmenter(langCode, { granularity: "word" });
+    for (const part of seg.segment(text)) tokens.push({ text: part.segment, isWord: part.isWordLike });
+  } catch {
+    text.split(/(\s+)/).forEach(part => { if (part.trim()) tokens.push({ text: part, isWord: true }); else if (part) tokens.push({ text: part, isWord: false }); });
+  }
+  return tokens;
+}
+
+function splitSentences(text, langCode) {
+  const clean = String(text || "").replace(/\r\n?/g, "\n").trim();
+  if (!clean) return [];
+  try {
+    const seg = new Intl.Segmenter(langCode, { granularity: "sentence" });
+    return Array.from(seg.segment(clean), s => s.segment.replace(/\s+/g, " ").trim()).filter(Boolean);
+  } catch {
+    const parts = clean.match(/[^.!?。！？…؟।۔\n]+(?:[.!?。！？…؟।۔]+|$)/g) || [];
+    return parts.map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+  }
+}
+
+/* Rough script-based language guess — only a default for the import wizard. */
+function detectLang(text) {
+  const s = String(text || "");
+  const has = (re) => re.test(s);
+  if (has(/[\u3040-\u30ff]/)) return "ja";
+  if (has(/[\uac00-\ud7af]/)) return "ko";
+  if (has(/[\u4e00-\u9fff]/)) return "zh";
+  if (has(/[\u0600-\u06ff]/)) return "ar";
+  if (has(/[\u0900-\u097f]/)) return "hi";
+  if (has(/[\u0980-\u09ff]/)) return "bn";
+  if (has(/[\u0b80-\u0bff]/)) return "ta";
+  if (has(/[\u0e80-\u0eff]/)) return "lo";
+  if (has(/[\u0e00-\u0e7f]/)) return "th";
+  if (has(/[\u10a0-\u10ff]/)) return "ka";
+  if (has(/[\u0530-\u058f]/)) return "hy";
+  if (has(/[\u0400-\u04ff]/)) return "ru";
+  return "en";
+}
+
+/* ---------- Settings store ---------- */
+const Settings = {
+  async load() {
+    const rows = await state.db.getAll("settings");
+    rows.forEach(r => { if (r.key in state.settings) state.settings[r.key] = r.value; });
+    // migrate legacy app-preset ids (they used to be web URLs)
+    if (!DICT_APP_PRESETS.some(p => p.id === state.settings.externalDictAppPreset)) {
+      const mapped = LEGACY_APP_PRESET_MAP[state.settings.externalDictAppPreset];
+      state.settings.externalDictAppPreset = mapped || DICT_APP_PRESETS[0].id;
+    }
+    this.apply();
+  },
+  async save(key, value) { state.settings[key] = value; await state.db.put("settings", { key, value }); this.apply(); },
+  apply() {
+    document.body.dataset.theme = state.settings.theme;
+    const root = document.documentElement.style;
+    root.setProperty("--accent-color", state.settings.accent);
+    // Reader-scoped typography — never affects UI
+    root.setProperty("--reader-font-size", state.settings.fontSize + "px");
+    root.setProperty("--line-height", state.settings.lineHeight);
+    root.setProperty("--para-spacing", state.settings.paraSpacing + "px");
+    root.setProperty("--text-align", state.settings.textAlign);
+    const families = {
+      sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      serif: 'Georgia, "Times New Roman", serif',
+      mono: '"SF Mono", Menlo, Consolas, monospace'
+    };
+    root.setProperty("--reader-font-family", families[state.settings.fontFamily] || families.serif);
+    applyI18n();
+  },
+  async resetSection(section) {
+    const defs = DEFAULTS[section];
+    if (!defs) return;
+    for (const [k, v] of Object.entries(defs)) {
+      state.settings[k] = v;
+      await state.db.put("settings", { key: k, value: v });
+    }
+    this.apply();
+  }
+};
+
+/* ---------- Backup ---------- */
+const Backup = {
+  MAX_BACKUPS: 10, _timer: null,
+  async _hashSnapshot(snap) {
+    const s = JSON.stringify(snap.delta); let h = 0;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    return String(h);
+  },
+  async snapshot(reason = "auto", { force = false } = {}) {
+    if (this._timer && !force) clearTimeout(this._timer);
+    return new Promise((resolve) => {
+      const run = async () => {
+        try {
+          const allTexts = await state.db.getAll("texts");
+          const allCards = await state.db.getAll("cards");
+          const allSettings = await state.db.getAll("settings");
+          const delta = { texts: allTexts, cards: allCards, settings: allSettings };
+          const backupList = await state.db.getAll("backups");
+          const hash = await this._hashSnapshot({ delta });
+          if (!force) {
+            const lastSame = backupList.filter(b => b.reason === reason).sort((a, b) => b.timestamp - a.timestamp)[0];
+            if (lastSame) { const lastHash = await this._hashSnapshot(lastSame); if (lastHash === hash) { resolve(); return; } }
+          }
+          const snap = { id: uid(), timestamp: Date.now(), version: 3, reason, delta };
+          await state.db.put("backups", snap);
+          if (backupList.length + 1 > this.MAX_BACKUPS) {
+            const sorted = [...backupList, snap].sort((a, b) => a.timestamp - b.timestamp);
+            for (const b of sorted.slice(0, sorted.length - this.MAX_BACKUPS)) await state.db.delete("backups", b.id);
+          }
+          resolve();
+        } catch (e) { console.warn("Backup failed:", e); resolve(); }
+      };
+      if (force) run(); else this._timer = setTimeout(run, 800);
+    });
+  },
+  async list() {
+    const backups = await state.db.getAll("backups");
+    const seen = new Set(); const result = [];
+    for (const b of backups.sort((a, b) => b.timestamp - a.timestamp)) {
+      const h = await this._hashSnapshot(b); if (seen.has(h)) continue; seen.add(h); result.push(b);
+    }
+    return result;
+  },
+  async restore(id) {
+    const snap = await state.db.get("backups", id); if (!snap) throw new Error("Backup not found");
+    await state.db.clear("texts"); await state.db.clear("cards"); await state.db.clear("settings");
+    for (const t of snap.delta.texts || []) await state.db.put("texts", t);
+    for (const c of snap.delta.cards || []) await state.db.put("cards", c);
+    for (const s of snap.delta.settings || []) await state.db.put("settings", s);
+  },
+  async exportAll() {
+    const texts = await state.db.getAll("texts");
+    const cards = await state.db.getAll("cards");
+    const settings = await state.db.getAll("settings");
+    const data = { version: 3, exportedAt: new Date().toISOString(), texts, cards, settings };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    downloadBlob(blob, `anchotext-backup-${Date.now()}.json`);
+  },
+  async importAll(file) {
+    const text = await file.text(); const data = JSON.parse(text);
+    if (!data || typeof data !== "object") throw new Error("Invalid backup file");
+    if (!Array.isArray(data.texts) || !Array.isArray(data.cards)) throw new Error("Backup missing texts/cards arrays");
+    for (const t of data.texts) { if (!t.id || !t.src || !t.s) continue; if (!await state.db.get("texts", t.id)) await state.db.put("texts", t); }
+    for (const c of data.cards) { if (!c.id || !c.word) continue; if (!await state.db.get("cards", c.id)) await state.db.put("cards", c); }
+    if (Array.isArray(data.settings)) for (const s of data.settings) if (s.key) await state.db.put("settings", s);
+    await this.snapshot("post-import", { force: true });
+  }
+};
+
+/* ---------- Navigation ---------- */
+const Nav = {
+  currentTab: "library",
+  switch(tab) {
+    $$(".screen").forEach(s => s.classList.remove("active"));
+    const screen = $(`#screen-${tab}`); if (screen) screen.classList.add("active");
+    $$(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === tab));
+    // FAB (+ Add text) is available on the Library and Read tabs
+    $("#fab-add").hidden = !(tab === "library" || tab === "read");
+    this.currentTab = tab;
+    if (tab === "library") Library.render();
+    if (tab === "read") ReadTab.render();
+    if (tab === "quiz") Quiz.render();
+    if (tab === "settings") SettingsUI.render();
+  }
+};
+
+/* ---------- Modal ---------- */
+const UI = {
+  openModal() { $("#modal-backdrop").hidden = false; $("#modal").hidden = false; $("#modal").setAttribute("aria-hidden", "false"); },
+  closeModal() { $("#modal-backdrop").hidden = true; $("#modal").hidden = true; $("#modal").setAttribute("aria-hidden", "true"); }
+};
+
+/* ---------- Dictionary link resolver (deep links + online) ---------- */
+const DictLinks = {
+  resolveTemplate(template, word, src, tgt) {
+    return String(template || "")
+      .replace(/\{word\}/g, encodeURIComponent(word))
+      .replace(/\{src\}/g, encodeURIComponent(src || ""))
+      .replace(/\{tgt\}/g, encodeURIComponent(tgt || ""))
+      .replace(/\{lang\}/g, encodeURIComponent(tgt || ""));
+  },
+  appTemplate() {
+    const custom = (state.settings.externalDictAppCustom || []).find(c => c.id === state.settings.externalDictAppPreset);
+    if (custom) return custom.url;
+    let preset = DICT_APP_PRESETS.find(p => p.id === state.settings.externalDictAppPreset);
+    if (!preset) preset = DICT_APP_PRESETS.find(p => p.id === LEGACY_APP_PRESET_MAP[state.settings.externalDictAppPreset]);
+    return (preset || DICT_APP_PRESETS[0]).url;
+  },
+  webTemplate() {
+    const custom = (state.settings.externalWebCustom || []).find(c => c.id === state.settings.externalWebPreset);
+    if (custom) return custom.url;
+    const preset = ONLINE_PRESETS.find(p => p.id === state.settings.externalWebPreset) || ONLINE_PRESETS[0];
+    return preset.url;
+  },
+  openApp(word, src, tgt) { openExternal(this.resolveTemplate(this.appTemplate(), word, src, tgt)); },
+  openWeb(word, src, tgt) { openExternal(this.resolveTemplate(this.webTemplate(), word, src, tgt)); }
+};
+
+/* ============================================================
+   SearchSelect — compact searchable dropdown (single / multi)
+   Used by: Quiz deck source, import wizard language pickers.
+   ============================================================ */
+let _sselectOpenInstance = null;
+
+class SearchSelect {
+  constructor({ mode = "single", placeholder = "", searchPlaceholder = "", options = [], value = null, actions = [], onChange = null } = {}) {
+    this.mode = mode;
+    this.placeholder = placeholder;
+    this.searchPlaceholder = searchPlaceholder;
+    this.actions = actions || [];
+    this.onChange = onChange;
+    this.options = options || [];
+    this.selectedSingle = mode === "single" ? (value ?? null) : null;
+    this.selectedMulti = mode === "multi" ? new Set(value || []) : null;
+
+    this.el = document.createElement("div");
+    this.el.className = "sselect" + (mode === "multi" ? " multi" : "");
+    this.el.innerHTML = `
+      <button type="button" class="sselect-btn">
+        <span class="sselect-value"></span>
+        <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+      <div class="sselect-pop" hidden>
+        <input type="text" class="sselect-search" autocomplete="off" placeholder="${esc(searchPlaceholder || t("search"))}" />
+        <div class="sselect-list"></div>
+        <div class="sselect-actions" hidden></div>
+      </div>`;
+    this.btn = $(".sselect-btn", this.el);
+    this.pop = $(".sselect-pop", this.el);
+    this._search = $(".sselect-search", this.el);
+    this._list = $(".sselect-list", this.el);
+    this._actionsBox = $(".sselect-actions", this.el);
+
+    this.btn.addEventListener("click", (e) => { e.stopPropagation(); this.isOpen() ? this.close() : this.open(); });
+    this._search.addEventListener("input", () => this._renderList(this._search.value));
+    this._search.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); this.close(); } });
+
+    if (this.actions.length) {
+      this._actionsBox.hidden = false;
+      this._actionsBox.innerHTML = this.actions.map((a, i) =>
+        `<button type="button" class="sselect-action" data-act="${i}">${esc(a.label)}</button>`).join("");
+      $$("[data-act]", this._actionsBox).forEach(b =>
+        b.addEventListener("click", (e) => { e.stopPropagation(); this.actions[+b.dataset.act]?.onClick?.(this); }));
+    }
+
+    document.addEventListener("pointerdown", (e) => {
+      if (this.isOpen() && !this.el.contains(e.target)) this.close();
+    });
+
+    this._renderList("");
+    this._updateBtn();
+  }
+
+  isOpen() { return !this.pop.hidden; }
+  open() {
+    if (_sselectOpenInstance && _sselectOpenInstance !== this) _sselectOpenInstance.close();
+    this.pop.hidden = false;
+    this.el.classList.add("open");
+    _sselectOpenInstance = this;
+    this._search.value = "";
+    this._renderList("");
+    setTimeout(() => this._search.focus(), 30);
+  }
+  close() {
+    this.pop.hidden = true;
+    this.el.classList.remove("open");
+    if (_sselectOpenInstance === this) _sselectOpenInstance = null;
+  }
+
+  get value() { return this.mode === "single" ? this.selectedSingle : [...this.selectedMulti]; }
+  setValue(v) {
+    if (this.mode === "single") this.selectedSingle = v ?? null;
+    else this.selectedMulti = new Set(v || []);
+    this._renderList(this._search ? this._search.value : "");
+    this._updateBtn();
+  }
+  setOptions(options) { this.options = options || []; this._renderList(this._search ? this._search.value : ""); this._updateBtn(); }
+
+  _renderList(query) {
+    const q = String(query || "").trim().toLowerCase();
+    const items = this.options.filter(o =>
+      !q || String(o.label).toLowerCase().includes(q) ||
+      String(o.sub || "").toLowerCase().includes(q) ||
+      String(o.value).toLowerCase().includes(q));
+    if (!items.length) {
+      this._list.innerHTML = `<div class="sselect-empty">${esc(t("no_results"))}</div>`;
+      return;
+    }
+    if (this.mode === "single") {
+      this._list.innerHTML = items.map(o => `
+        <button type="button" class="sselect-opt ${this.selectedSingle === o.value ? "active" : ""}" data-value="${esc(o.value)}">
+          ${o.flag ? flagBadge(o.flag, "sm") : ""}
+          <span class="sselect-opt-label">${esc(o.label)}</span>
+          ${o.sub ? `<span class="sselect-opt-sub">${esc(o.sub)}</span>` : ""}
+        </button>`).join("");
+      $$(".sselect-opt", this._list).forEach(b => {
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.selectedSingle = b.dataset.value;
+          this._updateBtn();
+          this.onChange?.(this.selectedSingle);
+          this.close();
+        });
+      });
+    } else {
+      this._list.innerHTML = items.map(o => {
+        const on = this.selectedMulti.has(o.value);
+        return `
+        <label class="sselect-opt ${on ? "active" : ""}" data-value="${esc(o.value)}">
+          <input type="checkbox" value="${esc(o.value)}" ${on ? "checked" : ""} />
+          ${o.flag ? flagBadge(o.flag, "sm") : ""}
+          <span class="sselect-opt-label">${esc(o.label)}</span>
+          ${o.sub ? `<span class="sselect-opt-sub">${esc(o.sub)}</span>` : ""}
+        </label>`;
+      }).join("");
+      $$("input[type=checkbox]", this._list).forEach(cb => {
+        cb.addEventListener("change", () => {
+          if (cb.checked) this.selectedMulti.add(cb.value);
+          else this.selectedMulti.delete(cb.value);
+          cb.closest(".sselect-opt").classList.toggle("active", cb.checked);
+          this._updateBtn();
+          this.onChange?.([...this.selectedMulti]);
+        });
+      });
+    }
+  }
+
+  _updateBtn() {
+    const label = $(".sselect-value", this.el);
+    if (this.mode === "single") {
+      const opt = this.options.find(o => o.value === this.selectedSingle);
+      label.textContent = opt ? opt.label : (this.placeholder || "—");
+      return;
+    }
+    const n = this.selectedMulti.size;
+    if (!n) label.textContent = this.placeholder || "—";
+    else if (n === 1) {
+      const opt = this.options.find(o => this.selectedMulti.has(o.value));
+      label.textContent = opt ? opt.label : t("selected").replace("{n}", 1);
+    } else label.textContent = t("selected").replace("{n}", n);
+  }
+}
