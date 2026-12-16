@@ -59,10 +59,11 @@ const ONLINE_PRESETS = [
 const DEFAULTS = {
   general: { theme: "amoled", accent: "#3B82F6", uiLang: "en", nativeLang: "" },
   text: {
-    fontSize: 21, fontFamily: "serif", lineHeight: 1.7, paraSpacing: 22, textAlign: "left",
+    fontSize: 21, transcriptionFontSize: 14, translationFontSize: 15,
+    fontFamily: "serif", lineHeight: 1.7, paraSpacing: 22, textAlign: "left",
     showTranslation: true, highlightVocabulary: true, trActive: [0, 1]
   },
-  dict: { externalDictAppPreset: "google-translate-app", externalWebPreset: "google", externalDictAppCustom: [], externalWebCustom: [] },
+  dict: { studyLangs: [] },
   speech: { ttsVoiceURI: "", speed: 1 }
 };
 
@@ -137,6 +138,11 @@ const state = {
     /* Quiz study-material selection: { all: true } → every saved word;
        { all: false, ids: [...] } → the explicit word card ids. */
     quizCardSel: { all: true, ids: [] },
+    /* Training modes: ['flashcards','typed'] */
+    quizModes: ["flashcards"],
+    /* Per-language study config */
+    studyLangs: [],
+    /* Legacy global dict settings kept for backward-compatible resolution */
     externalDictAppPreset: "google-translate-app",
     externalWebPreset: "google",
     externalDictAppCustom: [],
@@ -408,12 +414,14 @@ const Settings = {
     this.apply();
   },
   async save(key, value) { state.settings[key] = value; await state.db.put("settings", { key, value }); this.apply(); },
-  apply() {
+    apply() {
     document.body.dataset.theme = state.settings.theme;
     const root = document.documentElement.style;
     root.setProperty("--accent-color", state.settings.accent);
-    // Reader-scoped typography — never affects UI
+    // Reader-scoped typography ? never affects UI
     root.setProperty("--reader-font-size", state.settings.fontSize + "px");
+    root.setProperty("--reader-transcription-size", (state.settings.transcriptionFontSize || 14) + "px");
+    root.setProperty("--reader-translation-size", (state.settings.translationFontSize || 15) + "px");
     root.setProperty("--line-height", state.settings.lineHeight);
     root.setProperty("--para-spacing", state.settings.paraSpacing + "px");
     root.setProperty("--text-align", state.settings.textAlign);
@@ -531,27 +539,50 @@ const UI = {
 /* ---------- Dictionary link resolver (deep links + online) ---------- */
 const DictLinks = {
   resolveTemplate(template, word, src, tgt) {
+    const from = src || "";
+    const to = tgt || "";
     return String(template || "")
       .replace(/\{word\}/g, encodeURIComponent(word))
-      .replace(/\{src\}/g, encodeURIComponent(src || ""))
-      .replace(/\{tgt\}/g, encodeURIComponent(tgt || ""))
-      .replace(/\{lang\}/g, encodeURIComponent(tgt || ""));
+      .replace(/\{text\}/g, encodeURIComponent(word))
+      .replace(/\{src\}/g, encodeURIComponent(from))
+      .replace(/\{from\}/g, encodeURIComponent(from))
+      .replace(/\{tgt\}/g, encodeURIComponent(to))
+      .replace(/\{to\}/g, encodeURIComponent(to))
+      .replace(/\{lang\}/g, encodeURIComponent(to || from));
   },
-  appTemplate() {
+  langCfg(langCode) {
+    const code = String(langCode || "").split("-")[0].toLowerCase();
+    return (state.settings.studyLangs || []).find(l => String(l.code || "").toLowerCase() === code) || null;
+  },
+  appTemplate(langCode) {
+    const cfg = this.langCfg(langCode);
+    if (cfg) {
+      if (cfg.appUriMode === "custom" && cfg.appUri) return cfg.appUri;
+      const preset = DICT_APP_PRESETS.find(p => p.id === (cfg.appUriPreset || cfg.appUri));
+      if (preset) return preset.url;
+      if (cfg.appUri) return cfg.appUri;
+    }
     const custom = (state.settings.externalDictAppCustom || []).find(c => c.id === state.settings.externalDictAppPreset);
     if (custom) return custom.url;
     let preset = DICT_APP_PRESETS.find(p => p.id === state.settings.externalDictAppPreset);
     if (!preset) preset = DICT_APP_PRESETS.find(p => p.id === LEGACY_APP_PRESET_MAP[state.settings.externalDictAppPreset]);
     return (preset || DICT_APP_PRESETS[0]).url;
   },
-  webTemplate() {
+  webTemplate(langCode) {
+    const cfg = this.langCfg(langCode);
+    if (cfg) {
+      if (cfg.dictUrlMode === "custom" && cfg.dictUrl) return cfg.dictUrl;
+      const preset = ONLINE_PRESETS.find(p => p.id === (cfg.dictUrlPreset || cfg.dictUrl));
+      if (preset) return preset.url;
+      if (cfg.dictUrl) return cfg.dictUrl;
+    }
     const custom = (state.settings.externalWebCustom || []).find(c => c.id === state.settings.externalWebPreset);
     if (custom) return custom.url;
     const preset = ONLINE_PRESETS.find(p => p.id === state.settings.externalWebPreset) || ONLINE_PRESETS[0];
     return preset.url;
   },
-  openApp(word, src, tgt) { openExternal(this.resolveTemplate(this.appTemplate(), word, src, tgt)); },
-  openWeb(word, src, tgt) { openExternal(this.resolveTemplate(this.webTemplate(), word, src, tgt)); }
+  openApp(word, src, tgt) { openExternal(this.resolveTemplate(this.appTemplate(src), word, src, tgt)); },
+  openWeb(word, src, tgt) { openExternal(this.resolveTemplate(this.webTemplate(src), word, src, tgt)); }
 };
 
 /* ============================================================

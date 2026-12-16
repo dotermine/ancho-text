@@ -911,8 +911,16 @@ const ReaderSettings = {
 
     body.innerHTML = `
       <div class="field" style="margin-bottom:10px;">
-        <label>${esc(t("font_size"))}: <span id="rsp-fs-val">${s.fontSize}px</span></label>
+        <label>${esc(t("original_text_size") || t("font_size"))}: <span id="rsp-fs-val">${s.fontSize}px</span></label>
         <input type="range" min="14" max="32" step="1" value="${s.fontSize}" id="rsp-font-size" />
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label>${esc(t("transcription_size") || "Transcription size")}: <span id="rsp-tfs-val">${s.transcriptionFontSize || 14}px</span></label>
+        <input type="range" min="10" max="26" step="1" value="${s.transcriptionFontSize || 14}" id="rsp-tr-font-size" />
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label>${esc(t("translation_size") || "Translation size")}: <span id="rsp-tls-val">${s.translationFontSize || 15}px</span></label>
+        <input type="range" min="10" max="26" step="1" value="${s.translationFontSize || 15}" id="rsp-tl-font-size" />
       </div>
       <div class="field" style="margin-bottom:10px;">
         <label>${esc(t("line_spacing"))}: <span id="rsp-lh-val">${s.lineHeight}</span></label>
@@ -960,6 +968,16 @@ const ReaderSettings = {
       const v = parseInt(e.target.value, 10);
       $("#rsp-fs-val").textContent = v + "px";
       await Settings.save("fontSize", v); refresh();
+    });
+    $("#rsp-tr-font-size")?.addEventListener("input", async (e) => {
+      const v = parseInt(e.target.value, 10);
+      $("#rsp-tfs-val").textContent = v + "px";
+      await Settings.save("transcriptionFontSize", v); refresh();
+    });
+    $("#rsp-tl-font-size")?.addEventListener("input", async (e) => {
+      const v = parseInt(e.target.value, 10);
+      $("#rsp-tls-val").textContent = v + "px";
+      await Settings.save("translationFontSize", v); refresh();
     });
     $("#rsp-line-height")?.addEventListener("input", async (e) => {
       const v = parseFloat(e.target.value);

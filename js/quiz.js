@@ -1,8 +1,8 @@
-/* ============================================================
-   AnchoText v4.3 — Quiz tab module
+﻿/* ============================================================
+   AnchoText v4.3 вЂ” Quiz tab module
    - Unified "Study material" card: live selected-words badge +
      "N texts" button that opens a two-level bottom sheet
-     (texts → individual saved words) with live search.
+     (texts в†’ individual saved words) with live search.
    - Front / Back card-face configuration (Word, Word Translation,
      Sentence, Sentence Translation) with clean tinted active
      states; at least one field always active per side.
@@ -33,13 +33,33 @@ const Quiz = {
   ],
   DEFAULT_FRONT: ["word"],
   DEFAULT_BACK: ["transcription", "wordTranslation", "sentence", "sentenceTranslation"],
-  /* old (v4.2) field ids → v4.3 ids */
+  /* old field ids */
   FIELD_MIGRATION: { translation: "wordTranslation", example: "sentence", exampleTranslation: "sentenceTranslation" },
+  MODES: [
+    ["flashcards", "flashcards_mode", "Flashcards (Anki-style)"],
+    ["typed", "typed_mode", "Typed Answer (Anki-style)"]
+  ],
 
+  normalizedModes() {
+    const raw = Array.isArray(state.settings.quizModes) ? state.settings.quizModes : ["flashcards"];
+    const known = this.MODES.map(m => m[0]);
+    const out = known.filter(k => raw.includes(k));
+    return out.length ? out : ["flashcards"];
+  },
+  async setModes(next) {
+    const known = this.MODES.map(m => m[0]);
+    const clean = known.filter(k => next.includes(k));
+    await Settings.save("quizModes", clean.length ? clean : this.normalizedModes());
+  },
+  pickMode() {
+    const modes = this.normalizedModes();
+    if (modes.length === 1) return modes[0];
+    return modes[Math.floor(Math.random() * modes.length)];
+  },
 
-  _sheet: null,        /* { backdrop, sheet } — created on demand */
-  _sheetGroups: null,  /* [{ id, text|null, cards }] — captured on sheet open */
-  _sheetSel: null,     /* Set of selected card ids — captured on sheet open */
+  _sheet: null,        /* { backdrop, sheet } вЂ” created on demand */
+  _sheetGroups: null,  /* [{ id, text|null, cards }] вЂ” captured on sheet open */
+  _sheetSel: null,     /* Set of selected card ids вЂ” captured on sheet open */
   _expanded: new Set(),
 
   async render() {
@@ -48,7 +68,7 @@ const Quiz = {
   },
 
   /* ============================================================
-     Setup screen — Study material card + face config + start CTA
+     Setup screen вЂ” Study material card + face config + start CTA
      ============================================================ */
   async renderSetup() {
     $("#quiz-setup").hidden = false;
@@ -65,7 +85,26 @@ const Quiz = {
     const activeTexts = groups.filter(g => g.cards.some(c => sel.has(c.id))).length;
 
     const setupContainer = $("#quiz-setup");
+    const modes = this.normalizedModes();
+    const modeChecks = this.MODES.map(([key, i18nKey, fallback]) => {
+      const on = modes.includes(key);
+      return `
+        <label class="quiz-mode-check ${on ? "active" : ""}">
+          <input type="checkbox" data-quiz-mode="${key}" ${on ? "checked" : ""} />
+          <span class="quiz-mode-box" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+          <span class="quiz-mode-label">${esc(t(i18nKey) || fallback)}</span>
+        </label>`;
+    }).join("");
+
     setupContainer.innerHTML = `
+      <div class="study-card">
+        <div class="study-head">
+          <span class="study-title">${esc(t("training_mode") || "Training mode")}</span>
+        </div>
+        <div class="quiz-mode-list" id="quiz-mode-list">${modeChecks}</div>
+        <div class="set-muted" style="font-size:12px;margin-top:2px;">${esc(t("mixed_mode_hint") || "Select both for a mixed session.")}</div>
+      </div>
+
       <div class="study-card">
         <div class="study-head">
           <span class="study-title">${esc(t("study_material"))}</span>
@@ -84,6 +123,17 @@ const Quiz = {
     $("#study-select")?.addEventListener("click", () => this.openSheet());
     $("#quiz-start")?.addEventListener("click", () => this.start());
     this.bindFaceChips();
+    $$("#quiz-mode-list [data-quiz-mode]").forEach(cb => {
+      cb.addEventListener("change", async () => {
+        const selected = $$("#quiz-mode-list [data-quiz-mode]").filter(x => x.checked).map(x => x.dataset.quizMode);
+        if (!selected.length) { cb.checked = true; toast(t("select_at_least_one_mode") || "Select at least one mode"); return; }
+        await this.setModes(selected);
+        $$("#quiz-mode-list .quiz-mode-check").forEach(lbl => {
+          const inp = lbl.querySelector("input");
+          lbl.classList.toggle("active", !!inp?.checked);
+        });
+      });
+    });
   },
 
   /* ---------- Data helpers ---------- */
@@ -112,7 +162,7 @@ const Quiz = {
     return list;
   },
 
-  /* Effective selection: { all: true } → every card; otherwise the
+  /* Effective selection: { all: true } в†’ every card; otherwise the
      stored custom id list (filtered to cards that still exist). */
   effectiveSelection(cards) {
     const s = state.settings.quizCardSel;
@@ -171,7 +221,7 @@ const Quiz = {
   },
 
   /* ============================================================
-     Two-level selection bottom sheet (texts → individual words)
+     Two-level selection bottom sheet (texts в†’ individual words)
      ============================================================ */
   ensureSheet() {
     if (this._sheet) return;
@@ -251,7 +301,7 @@ const Quiz = {
       const cbState = total && selectedCount === total ? "checked" : selectedCount > 0 ? "ind" : "off";
       const isOpen = q ? true : this._expanded.has(g.id);
       const langSub = g.text
-        ? `${langName(g.text.src)} → ${langName(g.text.tgt)}`
+        ? `${langName(g.text.src)} в†’ ${langName(g.text.tgt)}`
         : langName(g.cards[0]?.src);
 
       html += `
@@ -263,7 +313,7 @@ const Quiz = {
             ${g.text ? flagBadge(g.text.src) : `<span class="lang-flag">${esc(String(g.cards[0]?.src || "?").slice(0, 2).toUpperCase())}</span>`}
             <div class="qs-text-meta">
               <div class="qs-text-title">${esc(title)}</div>
-              <div class="qs-text-sub">${selectedCount}/${esc(pluralLabel("word", total))} · ${esc(langSub)}</div>
+              <div class="qs-text-sub">${selectedCount}/${esc(pluralLabel("word", total))} В· ${esc(langSub)}</div>
             </div>
             <button class="qs-expand-btn" type="button" aria-label="Expand words" aria-expanded="${isOpen}">
               <svg class="qs-chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
@@ -275,7 +325,7 @@ const Quiz = {
                 <button class="qcb sm ${sel.has(c.id) ? "checked" : "off"}" data-qcb-word="${esc(c.id)}" type="button" aria-label="Toggle word">
                   ${sel.has(c.id) ? QCB_CHECK : ""}
                 </button>
-                <span class="qs-word-label">${esc(c.word)}${String(c.translation || "").trim() ? ` — ${esc(c.translation)}` : ""}</span>
+                <span class="qs-word-label">${esc(c.word)}${String(c.translation || "").trim() ? ` вЂ” ${esc(c.translation)}` : ""}</span>
               </div>
             `).join("")}
           </div>
@@ -332,7 +382,7 @@ const Quiz = {
   },
 
   /* ============================================================
-     Practice session — ALL selected words, no artificial locks
+     Practice session вЂ” ALL selected words, no artificial locks
      ============================================================ */
   async start() {
     const all = await state.db.getAll("cards");
@@ -345,6 +395,8 @@ const Quiz = {
     state.quiz.reviewedCount = 0;
     state.quiz.current = state.quiz.queue.shift();
     state.quiz.revealed = false;
+    state.quiz.typed = { value: "", submitted: false, result: null };
+    state.quiz.mode = this.pickMode();
     this.renderActive();
   },
 
@@ -361,13 +413,14 @@ const Quiz = {
     const reviewed = state.quiz.reviewedCount || 0;
     const pct = Math.min(100, Math.round((reviewed / Math.max(1, reviewed + remaining)) * 100));
 
+    const mode = state.quiz.mode || this.pickMode();
     const front = this.normalizedFields("frontFields");
     const back = this.normalizedFields("backFields");
     const revealed = state.quiz.revealed;
 
     const slot = (inner, backOnly) => `<div class="card-slot ${backOnly ? "back-slot" : ""} ${!backOnly || revealed ? "show" : ""}">${inner}</div>`;
 
-    /* Word block — the speak button sits DIRECTLY BETWEEN
+    /* Word block ? the speak button sits DIRECTLY BETWEEN
        #card-word and #card-transcription (stacked, centered). */
     const wordHtml = `
       <div class="card-word" id="card-word">${esc(card.word)}</div>
@@ -381,17 +434,21 @@ const Quiz = {
     const fieldInner = (key) => {
       if (key === "word") return wordHtml;
       if (key === "transcription") return card.transcription ? `<div class="card-transcription" id="card-transcription">${esc(card.transcription)}</div>` : "";
-      if (key === "wordTranslation") return `<div class="card-translation">${esc(card.translation || "—")}</div>`;
+      if (key === "wordTranslation") return `<div class="card-translation">${esc(card.translation || "?")}</div>`;
       if (key === "sentence") return card.example ? `<div class="card-example">${esc(card.example)}</div>` : "";
       if (key === "sentenceTranslation") return card.exampleTranslation ? `<div class="card-example-tgt">${esc(card.exampleTranslation)}</div>` : "";
       return "";
     };
 
-
     let frontHtml = "";
     front.forEach(k => { const h = fieldInner(k); if (h) frontHtml += slot(h, false); });
     let backHtml = "";
     back.filter(k => !front.includes(k)).forEach(k => { const h = fieldInner(k); if (h) backHtml += slot(h, true); });
+
+    // Typed mode: prompt with a front field (prefer translation/sentenceTranslation), answer expects word/translation depending.
+    const typed = state.quiz.typed || { value: "", submitted: false, result: null };
+    const answerTarget = this.typedAnswerFor(card, front, back);
+    const typedBlock = mode === "typed" ? this.renderTypedBlock(card, typed, answerTarget) : "";
 
     active.innerHTML = `
       <div class="quiz-active-header">
@@ -399,24 +456,18 @@ const Quiz = {
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <div class="quiz-progress"><div class="quiz-progress-fill" style="width:${pct}%"></div></div>
-        <div class="quiz-count" title="${esc(t("reviewed"))}: ${reviewed} · ${esc(t("remaining"))}: ${remaining}">${remaining}</div>
+        <div class="quiz-count" title="${esc(t("reviewed"))}: ${reviewed} ? ${esc(t("remaining"))}: ${remaining}">${remaining}</div>
       </div>
 
-      <div class="review-card" id="review-card">
-        <div class="card-lang">${esc(langName(card.src))} → ${esc(langName(card.tgt))}</div>
+      <div class="review-card ${mode==="typed" ? "typed-mode" : ""}" id="review-card">
+        <div class="card-lang">${esc(langName(card.src))} ? ${esc(langName(card.tgt))} ${mode==="typed" ? `? ${esc(t("typed_mode_short")||"Typed")}` : ""}</div>
         ${frontHtml}
-        ${backHtml ? `<div class="card-divider"></div>${backHtml}` : ""}
-        <div class="flip-hint ${revealed ? "hidden" : ""}">${esc(t("show_answer"))}</div>
+        ${typedBlock}
+        ${(revealed && backHtml) ? `<div class="card-divider"></div>${backHtml}` : ""}
+        ${(!revealed && mode !== "typed") ? `<div class="flip-hint">${esc(t("show_answer"))}</div>` : ""}
       </div>
 
-      ${revealed ? `
-        <div class="srs-bar">
-          <button class="srs-btn srs-again" data-quality="0" type="button">${esc(t("again"))}</button>
-          <button class="srs-btn srs-hard" data-quality="3" type="button">${esc(t("hard"))}</button>
-          <button class="srs-btn srs-good" data-quality="4" type="button">${esc(t("good"))}</button>
-          <button class="srs-btn srs-easy" data-quality="5" type="button">${esc(t("easy"))}</button>
-        </div>
-      ` : `<button class="btn btn-primary reveal-btn" id="quiz-reveal" type="button">${esc(t("show_answer"))}</button>`}
+      ${this.renderQuizActions(mode, revealed, typed)}
     `;
 
     /* Event isolation: audio does not flip the card */
@@ -426,7 +477,8 @@ const Quiz = {
       Speech.speak(card.word, card.src, { rate: 0.85 });
     });
     $("#review-card")?.addEventListener("click", (e) => {
-      if (e.target.closest("#quiz-speak")) return;
+      if (e.target.closest("#quiz-speak") || e.target.closest("input") || e.target.closest("button") || e.target.closest(".typed-answer-wrap")) return;
+      if (mode === "typed") return; // typed mode reveals via Check
       if (!state.quiz.revealed) { state.quiz.revealed = true; this.renderActive(); }
     });
     $("#quiz-reveal")?.addEventListener("click", () => { state.quiz.revealed = true; this.renderActive(); });
@@ -434,12 +486,101 @@ const Quiz = {
     $$(".srs-btn", active).forEach(btn => {
       btn.addEventListener("click", () => this.rate(parseInt(btn.dataset.quality, 10)));
     });
+
+    const typedInput = $("#typed-answer");
+    if (typedInput) {
+      typedInput.addEventListener("input", (e) => { state.quiz.typed.value = e.target.value; });
+      typedInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); this.submitTypedAnswer(); }
+      });
+      if (!typed.submitted) typedInput.focus();
+    }
+    $("#typed-check")?.addEventListener("click", () => this.submitTypedAnswer());
+  },
+
+  typedAnswerFor(card) {
+    // Determine expected answer: if front shows word, expect translation; if front shows translation, expect word.
+    const front = this.normalizedFields("frontFields");
+    const showsWord = front.includes("word");
+    const showsTrans = front.includes("wordTranslation");
+    if (showsWord && !showsTrans) return { label: t("word_translation") || "Translation", value: card.translation || "" };
+    if (showsTrans && !showsWord) return { label: t("target_word") || "Word", value: card.word || "" };
+    // default: expect translation
+    return { label: t("word_translation") || "Translation", value: card.translation || card.word || "" };
+  },
+
+  renderTypedBlock(card, typed, answerTarget) {
+    const submitted = !!typed.submitted;
+    const result = typed.result;
+    return `
+      <div class="typed-answer-wrap">
+        <label class="typed-label" for="typed-answer">${esc(t("type_your_answer") || "Type your answer")}</label>
+        <div class="typed-input-row">
+          <input type="text" id="typed-answer" class="typed-input" value="${esc(typed.value || "")}" placeholder="${esc(t("type_here") || "Type here...")}" ${submitted ? "disabled" : ""} autocomplete="off" autocapitalize="off" spellcheck="false" />
+          ${!submitted ? `<button class="btn btn-primary typed-check-btn" id="typed-check" type="button" title="${esc(t("check")||"Check")}" aria-label="${esc(t("check")||"Check")}">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          </button>` : ""}
+        </div>
+        ${submitted ? this.renderTypedDiff(typed.value || "", answerTarget.value || "", result) : ""}
+      </div>`;
+  },
+
+  normalizeAnswer(s) {
+    return String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+  },
+
+  submitTypedAnswer() {
+    const card = state.quiz.current; if (!card) return;
+    const typed = state.quiz.typed || { value: "", submitted: false, result: null };
+    if (typed.submitted) return;
+    const answerTarget = this.typedAnswerFor(card);
+    const ok = this.normalizeAnswer(typed.value) === this.normalizeAnswer(answerTarget.value);
+    state.quiz.typed = { ...typed, submitted: true, result: { ok, expected: answerTarget.value } };
+    state.quiz.revealed = true;
+    this.renderActive();
+  },
+
+  renderTypedDiff(got, expected, result) {
+    const ok = !!(result && result.ok);
+    const gotSafe = esc(got || "");
+    const expSafe = esc(expected || "?");
+    return `
+      <div class="typed-result ${ok ? "ok" : "bad"}">
+        <div class="typed-result-head">${ok ? (esc(t("correct")||"Correct")) : (esc(t("incorrect")||"Incorrect"))}</div>
+        <div class="typed-result-row"><span class="typed-result-label">${esc(t("your_answer")||"Your answer")}</span><span class="typed-result-value ${ok?"":"is-bad"}">${gotSafe || "?"}</span></div>
+        <div class="typed-result-row"><span class="typed-result-label">${esc(t("correct_answer")||"Correct answer")}</span><span class="typed-result-value is-good">${expSafe}</span></div>
+      </div>`;
+  },
+
+  renderQuizActions(mode, revealed, typed) {
+    if (mode === "typed") {
+      if (!typed.submitted) {
+        return `<div class="typed-actions-hint set-muted" style="text-align:center;font-size:12px;">${esc(t("press_enter_to_check") || "Press Enter or tap ? to check")}</div>`;
+      }
+      return `
+        <div class="srs-bar">
+          <button class="srs-btn srs-again" data-quality="0" type="button">${esc(t("again"))}</button>
+          <button class="srs-btn srs-hard" data-quality="3" type="button">${esc(t("hard"))}</button>
+          <button class="srs-btn srs-good" data-quality="4" type="button">${esc(t("good"))}</button>
+          <button class="srs-btn srs-easy" data-quality="5" type="button">${esc(t("easy"))}</button>
+        </div>`;
+    }
+    if (revealed) {
+      return `
+        <div class="srs-bar">
+          <button class="srs-btn srs-again" data-quality="0" type="button">${esc(t("again"))}</button>
+          <button class="srs-btn srs-hard" data-quality="3" type="button">${esc(t("hard"))}</button>
+          <button class="srs-btn srs-good" data-quality="4" type="button">${esc(t("good"))}</button>
+          <button class="srs-btn srs-easy" data-quality="5" type="button">${esc(t("easy"))}</button>
+        </div>`;
+    }
+    return `<button class="btn btn-primary reveal-btn" id="quiz-reveal" type="button">${esc(t("show_answer"))}</button>`;
   },
 
   /* ============================================================
      True SRS loop. The session covers all selected words
      regardless of due timestamps, but every rating still updates
-     the SM-2 intervals. "Again" (quality 0) → SM-2 schedules a
+     the SM-2 intervals. "Again" (quality 0) ??' SM-2 schedules a
      1-minute relearn step and the card is re-inserted into the
      session queue a few positions later.
      ============================================================ */
@@ -469,6 +610,8 @@ const Quiz = {
     }
     state.quiz.current = state.quiz.queue.shift();
     state.quiz.revealed = false;
+    state.quiz.typed = { value: "", submitted: false, result: null };
+    state.quiz.mode = this.pickMode();
     this.renderActive();
   },
 
@@ -478,6 +621,7 @@ const Quiz = {
     state.quiz.current = null;
     state.quiz.revealed = false;
     state.quiz.reviewedCount = 0;
+    state.quiz.typed = { value: "", submitted: false, result: null };
     this.render();
   }
 };
