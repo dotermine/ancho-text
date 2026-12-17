@@ -1,13 +1,18 @@
 /* ============================================================
    Settings tab module (v4.4)
-   - Collapsible <details> sections (General & Languages, Text settings open;
-     Speech & TTS, Data & Backup collapsed; Local backups nested inside)
+   - Collapsible <details> sections (General & Languages, Text
+     settings open; Speech & TTS, Data & Backup collapsed; Local
+     backups nested inside Data & Backup)
    - Icon-first compact actions
-   - Study languages with inline tags + scoped per-language editor
-     (dictionary upload, online URL preset/custom, external app URI preset/custom)
-   - Text settings: 2-paragraph 3-level live preview, 3 font-size sliders,
-     font dropdown with real font preview, alignment icon dropdown,
-     compact 3-toggle row that updates preview live
+   - Custom-styled dropdowns (.custom-select) everywhere — no native
+     <select> — so flags and font previews render consistently and
+     every dropdown matches the flat minimalist UI.
+   - Study languages with inline flag tags + scoped per-language
+     editor (dictionary upload, online URL preset/custom, external
+     app URI preset/custom)
+   - Text settings: 2-paragraph 3-level live preview, 3 font-size
+     sliders, font dropdown with real font preview, alignment icon
+     dropdown, compact 3-toggle row that updates preview live
    ============================================================ */
 
 const SettingsUI = {
@@ -19,8 +24,9 @@ const SettingsUI = {
     const usage = await this.getStorageUsage();
     const backups = await Backup.list();
     const s = state.settings;
-    const uiLangOptions = UI_LANGS.map(l => ({ value: l, label: UI_LANG_NAMES[l] || l }))
-      .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+    const uiLangOptions = UI_LANGS.map(l => ({
+      value: l, label: UI_LANG_NAMES[l] || l, native: langEntry(l)?.native || "", flag: l
+    })).sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
     const nativeLang = TEXT_LANG_SET.has(s.nativeLang) ? s.nativeLang
       : (TEXT_LANG_SET.has(s.uiLang) ? s.uiLang : "en");
     const studyLangs = Array.isArray(s.studyLangs) ? s.studyLangs : [];
@@ -39,6 +45,21 @@ const SettingsUI = {
 
     const accentOptions = ["#3B82F6","#10B981","#EF4444","#F59E0B","#8B5CF6","#EC4899"];
     const accentNames = { "#3B82F6":"Blue", "#10B981":"Green", "#EF4444":"Red", "#F59E0B":"Amber", "#8B5CF6":"Violet", "#EC4899":"Pink" };
+    const themeOptions = [
+      { value: "amoled", label: "AMOLED" },
+      { value: "dark", label: "Dark" },
+      { value: "sepia", label: "Sepia" },
+      { value: "light", label: "Light" }
+    ];
+    const fontOptions = [
+      { value: "serif", label: "Serif", family: "Georgia, 'Times New Roman', serif" },
+      { value: "sans", label: "Sans", family: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" },
+      { value: "mono", label: "Mono", family: "'SF Mono', Menlo, Consolas, monospace" }
+    ];
+    const nativeLangOptions = sortedTextLanguages();
+    const voiceOptions = [{ value: "", label: "Auto" }].concat(
+      (state.speech.voices || []).slice(0, 60).map(v => ({ value: v.voiceURI, label: `${v.name} (${v.lang})` }))
+    );
 
     container.innerHTML = `
       <details class="set-details" open>
@@ -51,16 +72,12 @@ const SettingsUI = {
         </summary>
         <div class="set-body">
           <div class="set-row">
-            <label class="set-label" for="ui-lang-select">${esc(t("interface_language"))}</label>
-            <select id="ui-lang-select" class="set-select">
-              ${uiLangOptions.map(o => `<option value="${o.value}" ${s.uiLang === o.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}
-            </select>
+            <label class="set-label" for="ui-lang-select-btn">${esc(t("interface_language"))}</label>
+            ${this.customSelectHtml("ui-lang-select", s.uiLang, uiLangOptions, { showFlags: true })}
           </div>
           <div class="set-row">
-            <label class="set-label" for="native-lang-select">${esc(t("native_language"))}</label>
-            <select id="native-lang-select" class="set-select">
-              ${sortedTextLanguages().map(l => `<option value="${esc(l.code)}" ${nativeLang === l.code ? "selected" : ""}>${esc(l.label)}</option>`).join("")}
-            </select>
+            <label class="set-label" for="native-lang-select-btn">${esc(t("native_language"))}</label>
+            ${this.customSelectHtml("native-lang-select", nativeLang, nativeLangOptions, { showFlags: true, showSub: true })}
           </div>
           <div class="set-row set-row-stack">
             <div class="set-label-row">
@@ -74,19 +91,12 @@ const SettingsUI = {
           </div>
           <div class="set-grid-2">
             <div class="set-row set-row-stack">
-              <label class="set-label" for="theme-select">${esc(t("theme"))}</label>
-              <select id="theme-select" class="set-select">
-                <option value="amoled" ${s.theme==="amoled"?"selected":""}>AMOLED</option>
-                <option value="dark" ${s.theme==="dark"?"selected":""}>Dark</option>
-                <option value="sepia" ${s.theme==="sepia"?"selected":""}>Sepia</option>
-                <option value="light" ${s.theme==="light"?"selected":""}>Light</option>
-              </select>
+              <label class="set-label" for="theme-select-btn">${esc(t("theme"))}</label>
+              ${this.customSelectHtml("theme-select", s.theme, themeOptions)}
             </div>
             <div class="set-row set-row-stack">
-              <label class="set-label" for="accent-select">${esc(t("accent"))}</label>
-              <select id="accent-select" class="set-select">
-                ${accentOptions.map(c => `<option value="${c}" ${s.accent===c?"selected":""}>${accentNames[c]||c}</option>`).join("")}
-              </select>
+              <label class="set-label" for="accent-select-btn">${esc(t("accent"))}</label>
+              ${this.customSelectHtml("accent-select", s.accent, accentOptions.map(c => ({ value: c, label: accentNames[c] || c, swatch: c })))}
             </div>
           </div>
         </div>
@@ -103,7 +113,7 @@ const SettingsUI = {
         <div class="set-body">
           <div class="live-preview" id="live-preview"></div>
 
-          <div class="set-grid-3">
+          <div class="set-grid-2">
             <div class="set-row set-row-stack">
               <label class="set-label" for="font-size-range">${esc(t("original_text_size") || "Original text size")} <span class="set-val" id="sp-fs-val">${s.fontSize}px</span></label>
               <input type="range" min="14" max="32" step="1" value="${s.fontSize}" id="font-size-range" />
@@ -116,9 +126,6 @@ const SettingsUI = {
               <label class="set-label" for="tl-font-size-range">${esc(t("translation_size") || "Translation size")} <span class="set-val" id="sp-tls-val">${s.translationFontSize||15}px</span></label>
               <input type="range" min="10" max="26" step="1" value="${s.translationFontSize||15}" id="tl-font-size-range" />
             </div>
-          </div>
-
-          <div class="set-grid-2">
             <div class="set-row set-row-stack">
               <label class="set-label" for="line-height-range">${esc(t("line_spacing"))} <span class="set-val" id="sp-lh-val">${s.lineHeight}</span></label>
               <input type="range" min="1.2" max="2.4" step="0.1" value="${s.lineHeight}" id="line-height-range" />
@@ -127,47 +134,31 @@ const SettingsUI = {
               <label class="set-label" for="para-spacing-range">${esc(t("para_spacing"))} <span class="set-val" id="sp-ps-val">${s.paraSpacing}px</span></label>
               <input type="range" min="8" max="48" step="2" value="${s.paraSpacing}" id="para-spacing-range" />
             </div>
+            <div class="set-row set-row-stack">
+              <label class="set-label" for="font-family-select-btn">${esc(t("font_family"))}</label>
+              ${this.customSelectHtml("font-family-select", s.fontFamily, fontOptions, { showFontPreview: true })}
+            </div>
           </div>
 
-          <div class="set-grid-2">
-            <div class="set-row set-row-stack">
-              <label class="set-label" for="font-family-select">${esc(t("font_family"))}</label>
-              <select id="font-family-select" class="set-select font-preview-select" style="font-family:inherit;">
-                <option value="serif" style="font-family:Georgia,'Times New Roman',serif" ${s.fontFamily==="serif"?"selected":""}>Serif</option>
-                <option value="sans" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" ${s.fontFamily==="sans"?"selected":""}>Sans</option>
-                <option value="mono" style="font-family:'SF Mono',Menlo,Consolas,monospace" ${s.fontFamily==="mono"?"selected":""}>Mono</option>
-              </select>
-            </div>
-            <div class="set-row set-row-stack">
-              <label class="set-label">${esc(t("text_align"))}</label>
-              <div class="custom-select" id="align-select" data-value="${esc(s.textAlign||"left")}">
-                <button type="button" class="custom-select-btn set-select" id="align-select-btn" aria-haspopup="listbox" aria-expanded="false">
-                  <span class="custom-select-value" id="align-select-value"></span>
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-                </button>
-                <div class="custom-select-menu" id="align-select-menu" role="listbox">
-                  <button type="button" class="custom-select-opt" data-value="left" role="option"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="17" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="17" y1="18" x2="3" y2="18"/></svg><span>${esc(t("left"))}</span></button>
-                  <button type="button" class="custom-select-opt" data-value="justify" role="option"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="3" y2="18"/></svg><span>${esc(t("justify"))}</span></button>
-                  <button type="button" class="custom-select-opt" data-value="center" role="option"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="10" x2="6" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="18" y1="18" x2="6" y2="18"/></svg><span>${esc(t("center"))}</span></button>
-                  <button type="button" class="custom-select-opt" data-value="right" role="option"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" y1="10" x2="7" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="7" y2="18"/></svg><span>${esc(t("right")||"Right")}</span></button>
-                </div>
-              </div>
+          <div class="set-row set-row-align">
+            <span class="set-label">${esc(t("text_align"))}</span>
+            ${this.alignSelectHtml(s.textAlign || "left")}
           </div>
 
           <div class="set-toggle-row">
             <label class="set-toggle-pill ${s.showTranslation?"active":""}" title="${esc(t("show_translation"))}">
               <input type="checkbox" id="toggle-translation" ${s.showTranslation?"checked":""} />
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
               <span>${esc(t("translation") || "Translation")}</span>
             </label>
             <label class="set-toggle-pill ${(s.trActive||[]).length?"active":""}" title="${esc(t("show_transcription"))}">
               <input type="checkbox" id="toggle-transcription" ${(s.trActive||[]).length?"checked":""} />
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
               <span>${esc(t("transcription") || "Transcription")}</span>
             </label>
             <label class="set-toggle-pill ${s.highlightVocabulary?"active":""}" title="${esc(t("highlight_vocab"))}">
               <input type="checkbox" id="toggle-vocab" ${s.highlightVocabulary?"checked":""} />
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
               <span>${esc(t("highlight_short") || "Highlight")}</span>
             </label>
           </div>
@@ -184,12 +175,9 @@ const SettingsUI = {
         </summary>
         <div class="set-body">
           <div class="set-row">
-            <label class="set-label" for="tts-voice-select">${esc(t("tts_engine"))}</label>
-            <div class="set-inline-actions">
-              <select id="tts-voice-select" class="set-select" style="max-width:220px;">
-                <option value="">Auto</option>
-                ${(state.speech.voices||[]).slice(0,60).map(v => `<option value="${esc(v.voiceURI)}" ${s.ttsVoiceURI===v.voiceURI?"selected":""}>${esc(v.name)} (${esc(v.lang)})</option>`).join("")}
-              </select>
+            <label class="set-label" for="tts-voice-select-btn">${esc(t("tts_engine"))}</label>
+            <div class="set-inline-actions" style="flex:1;min-width:0;">
+              ${this.customSelectHtml("tts-voice-select", s.ttsVoiceURI || "", voiceOptions)}
               <button class="icon-btn-sm" id="tts-open-system" type="button" title="${esc(t("tts_open_settings"))}" aria-label="${esc(t("tts_open_settings"))}">${icon.tts}</button>
             </div>
           </div>
@@ -248,12 +236,116 @@ const SettingsUI = {
     this.bind(icon);
   },
 
+  /* ---------- Custom-styled dropdown (.custom-select) ----------
+     Replaces every native <select> in Settings so flags and font
+     previews render and the dropdown matches the flat UI. */
+  customSelectHtml(id, value, options, { showFlags = false, showSub = false, showFontPreview = false } = {}) {
+    /* Normalize option shape: accept both {value,label} (themes,
+       fonts, presets, voices) and {code,name,label,native,flag}
+       (sortedTextLanguages) so the same renderer serves every
+       picker. */
+    const opts = (options || []).map(o => ({
+      value: o.value != null ? o.value : o.code,
+      label: o.label != null ? o.label : (o.name || o.en || "—"),
+      native: o.native || "",
+      flag: o.flag || o.code || "",
+      swatch: o.swatch || "",
+      family: o.family || ""
+    }));
+    const cur = opts.find(o => o.value === value) || opts.find(o => o.value === "") || opts[0] || { value: "", label: "—" };
+    const valueHtml = () => {
+      let inner = "";
+      if (showFlags && cur.flag) inner += flagBadge(cur.flag, "sm");
+      if (cur.swatch) inner += `<span class="cs-swatch" style="background:${cur.swatch}"></span>`;
+      inner += `<span class="cs-label">${esc(cur.label || "—")}</span>`;
+      if (showSub && cur.native && cur.native !== cur.label) inner += `<span class="cs-sub">${esc(cur.native)}</span>`;
+      return inner;
+    };
+    return `
+      <div class="custom-select" id="${esc(id)}" data-value="${esc(cur.value!=null?cur.value:"")}">
+        <button type="button" class="custom-select-btn set-select" id="${esc(id)}-btn" aria-haspopup="listbox" aria-expanded="false">
+          <span class="custom-select-value" id="${esc(id)}-value"${showFontPreview && cur.family ? ` style="font-family:${esc(cur.family)}"` : ""}>${valueHtml()}</span>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="custom-select-menu" id="${esc(id)}-menu" role="listbox">
+          ${opts.map(o => {
+            const sub = (showSub && o.native && o.native !== o.label) ? `<span class="cs-opt-sub">${esc(o.native)}</span>` : "";
+            const flag = (showFlags && o.flag) ? flagBadge(o.flag, "sm") : "";
+            const swatch = o.swatch ? `<span class="cs-swatch" style="background:${o.swatch}"></span>` : "";
+            const fontAttr = showFontPreview && o.family ? ` style="font-family:${esc(o.family)}"` : "";
+            return `<button type="button" class="custom-select-opt" data-value="${esc(o.value!=null?o.value:"")}" role="option"${fontAttr}>${flag}${swatch}<span class="cs-opt-label">${esc(o.label || "—")}</span>${sub}</button>`;
+          }).join("")}
+        </div>
+      </div>`;
+  },
+
+  alignSelectHtml(value) {
+    const opts = [
+      { value: "left", svg: '<line x1="17" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="17" y1="18" x2="3" y2="18"/>', label: t("left") },
+      { value: "justify", svg: '<line x1="21" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="3" y2="18"/>', label: t("justify") },
+      { value: "center", svg: '<line x1="18" y1="10" x2="6" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="18" y1="18" x2="6" y2="18"/>', label: t("center") },
+      { value: "right", svg: '<line x1="21" y1="10" x2="7" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="7" y2="18"/>', label: t("right") || "Right" }
+    ];
+    const cur = opts.find(o => o.value === value) || opts[0];
+    return `
+      <div class="custom-select" id="align-select" data-value="${esc(cur.value)}">
+        <button type="button" class="custom-select-btn set-select" id="align-select-btn" aria-haspopup="listbox" aria-expanded="false">
+          <span class="custom-select-value" id="align-select-value"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">${cur.svg}</svg><span>${esc(cur.label)}</span></span>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="custom-select-menu" id="align-select-menu" role="listbox">
+          ${opts.map(o => `<button type="button" class="custom-select-opt" data-value="${esc(o.value)}" role="option"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">${o.svg}</svg><span>${esc(o.label)}</span></button>`).join("")}
+        </div>
+      </div>`;
+  },
+
+  /* Wire a .custom-select created by customSelectHtml/alignSelectHtml. */
+  bindCustomSelect(id, onChange) {
+    const root = $("#" + id);
+    if (!root) return;
+    const btn = $("#" + id + "-btn");
+    const menu = $("#" + id + "-menu");
+    if (!btn || !menu) return;
+    const setValueUI = (v) => {
+      const opt = menu.querySelector(`.custom-select-opt[data-value="${CSS.escape(v)}"]`);
+      /* Mirror the chosen option's inner markup into the button. */
+      const valBox = $("#" + id + "-value");
+      if (opt && valBox) {
+        valBox.innerHTML = opt.innerHTML;
+        const family = opt.getAttribute("style");
+        if (family && family.includes("font-family")) valBox.setAttribute("style", family);
+        else valBox.removeAttribute("style");
+      }
+      menu.querySelectorAll(".custom-select-opt").forEach(o => o.classList.toggle("selected", o.dataset.value === v));
+      root.setAttribute("data-value", v);
+    };
+    setValueUI(root.dataset.value);
+    btn.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      this._closeAllCustomSelects(menu);
+      const open = menu.classList.toggle("open");
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    menu.querySelectorAll(".custom-select-opt").forEach(opt => opt.addEventListener("click", async () => {
+      const v = opt.dataset.value;
+      setValueUI(v);
+      menu.classList.remove("open");
+      btn.setAttribute("aria-expanded", "false");
+      if (onChange) await onChange(v);
+    }));
+  },
+  _closeAllCustomSelects(except) {
+    $$(".custom-select-menu.open").forEach(m => { if (m !== except) m.classList.remove("open"); });
+    $$(".custom-select-btn[aria-expanded='true']").forEach(b => b.setAttribute("aria-expanded", "false"));
+  },
+
   renderLangTag(l, icon) {
     const code = esc(l.code || "");
     const name = esc(langName(l.code));
     return `
       <span class="study-lang-tag" data-lang-code="${code}">
         <button class="study-lang-tag-btn" data-edit-lang="${code}" type="button" title="${name}">
+          ${flagBadge(l.code, "sm")}
           <span class="study-lang-tag-code">${code.toUpperCase()}</span>
           <span class="study-lang-tag-name">${name}</span>
           <span class="study-lang-tag-edit" aria-hidden="true">${icon.edit}</span>
@@ -289,6 +381,11 @@ const SettingsUI = {
     const showTr = Array.isArray(s.trActive) ? s.trActive.length > 0 : true;
     const showTgt = !!s.showTranslation;
 
+    /* Two-paragraph three-level preview: each paragraph has
+       Original + highlighted word, Transcription, Translation,
+       and every level reacts live to the 3 font-size sliders,
+       line/paragraph spacing, font family, alignment and the
+       3 toggle pills. */
     const para = (orig, tr, tgt) => `
       <div class="preview-para">
         <div class="preview-original" style="font-size:${s.fontSize}px;">${renderOrig(orig)}</div>
@@ -318,9 +415,9 @@ const SettingsUI = {
     };
     const host = $("#study-lang-editor-host");
     if (!host) return;
-    const langOptions = sortedTextLanguages().map(l => `<option value="${esc(l.code)}" ${cfg.code===l.code?"selected":""}>${esc(l.code.toUpperCase())} — ${esc(l.label)}</option>`).join("");
-    const urlPresetOpts = ONLINE_PRESETS.map(p => `<option value="${esc(p.id)}" ${cfg.dictUrlPreset===p.id?"selected":""}>${esc(p.name)}</option>`).join("") + `<option value="__custom__" ${cfg.dictUrlMode==="custom"?"selected":""}>${esc(t("custom")||"Custom...")}</option>`;
-    const appPresetOpts = DICT_APP_PRESETS.map(p => `<option value="${esc(p.id)}" ${cfg.appUriPreset===p.id?"selected":""}>${esc(p.name)}</option>`).join("") + `<option value="__custom__" ${cfg.appUriMode==="custom"?"selected":""}>${esc(t("custom")||"Custom...")}</option>`;
+    const langOptions = sortedTextLanguages().map(l => ({ value: l.code, label: `${l.code.toUpperCase()} — ${l.label}`, flag: l.code }));
+    const urlPresetOptions = ONLINE_PRESETS.map(p => ({ value: p.id, label: p.name })).concat([{ value: "__custom__", label: t("custom") || "Custom…" }]);
+    const appPresetOptions = DICT_APP_PRESETS.map(p => ({ value: p.id, label: p.name })).concat([{ value: "__custom__", label: t("custom") || "Custom…" }]);
 
     host.innerHTML = `
       <div class="lang-editor" data-editing="${esc(isNew?"__new__":code)}">
@@ -328,8 +425,8 @@ const SettingsUI = {
           <div class="lang-editor-title">${esc(isNew ? (t("add_study_language")||"Add study language") : (t("edit_study_language")||"Edit study language"))}</div>
         </div>
         <div class="set-row set-row-stack">
-          <label class="set-label" for="le-lang">${esc(t("language")||"Language")}</label>
-          <select id="le-lang" class="set-select" ${!isNew?"disabled":""}>${!cfg.code?`<option value="">${esc(t("select_language")||"Select language...")}</option>`:""}${langOptions}</select>
+          <label class="set-label" for="le-lang-btn">${esc(t("language")||"Language")}</label>
+          ${this.customSelectHtml("le-lang", cfg.code || "", langOptions, { showFlags: true, placeholder: t("select_language")||"Select language…" })}
         </div>
         <div class="set-row set-row-stack">
           <span class="set-label">${esc(t("offline_dictionary")||"Offline dictionary")}</span>
@@ -346,7 +443,7 @@ const SettingsUI = {
         <div class="set-row set-row-stack">
           <span class="set-label">${esc(t("online_dictionary_url")||"Online dictionary URL")}</span>
           <div class="set-inline-actions">
-            <select id="le-url-preset" class="set-select" style="flex:1;">${urlPresetOpts}</select>
+            ${this.customSelectHtml("le-url-preset", cfg.dictUrlMode==="custom"?"__custom__":(cfg.dictUrlPreset||ONLINE_PRESETS[0].id), urlPresetOptions)}
             <button class="icon-btn-sm" id="le-url-edit" type="button" title="${esc(t("edit")||"Edit")}" aria-label="${esc(t("edit")||"Edit")}">${icon.edit}</button>
           </div>
           <input type="text" id="le-url-custom" class="set-input ${cfg.dictUrlMode==="custom"?"":"hidden"}" placeholder="https://...{word}...{from}...{to}" value="${esc(cfg.dictUrl||"")}" />
@@ -356,7 +453,7 @@ const SettingsUI = {
         <div class="set-row set-row-stack">
           <span class="set-label">${esc(t("external_app_uri")||"External app URI")}</span>
           <div class="set-inline-actions">
-            <select id="le-app-preset" class="set-select" style="flex:1;">${appPresetOpts}</select>
+            ${this.customSelectHtml("le-app-preset", cfg.appUriMode==="custom"?"__custom__":(cfg.appUriPreset||DICT_APP_PRESETS[0].id), appPresetOptions)}
             <button class="icon-btn-sm" id="le-app-edit" type="button" title="${esc(t("edit")||"Edit")}" aria-label="${esc(t("edit")||"Edit")}">${icon.edit}</button>
           </div>
           <input type="text" id="le-app-custom" class="set-input ${cfg.appUriMode==="custom"?"":"hidden"}" placeholder="app://...{word}..." value="${esc(cfg.appUri||"")}" />
@@ -372,33 +469,53 @@ const SettingsUI = {
         </div>
       </div>`;
 
-    this.bindLangEditor(isNew ? null : code, cfg, icon);
+    this.bindLangEditor(isNew ? null : code, cfg, icon, langOptions, urlPresetOptions, appPresetOptions);
   },
 
-  bindLangEditor(originalCode, cfg, icon) {
+  bindLangEditor(originalCode, cfg, icon, langOptions, urlPresetOptions, appPresetOptions) {
     const host = $("#study-lang-editor-host");
     if (!host) return;
-    const urlPreset = $("#le-url-preset");
+
+    /* Custom language selector inside the editor. */
+    this.bindCustomSelect("le-lang", (v) => { /* selection captured on save */ });
+
+    let urlPresetVal = cfg.dictUrlMode === "custom" ? "__custom__" : (cfg.dictUrlPreset || ONLINE_PRESETS[0].id);
+    let appPresetVal = cfg.appUriMode === "custom" ? "__custom__" : (cfg.appUriPreset || DICT_APP_PRESETS[0].id);
     const urlCustom = $("#le-url-custom");
     const urlHint = $("#le-url-hint");
-    const appPreset = $("#le-app-preset");
     const appCustom = $("#le-app-custom");
     const appHint = $("#le-app-hint");
-
-    const syncUrl = () => {
-      const custom = urlPreset.value === "__custom__";
+    const syncUrl = (val) => {
+      urlPresetVal = val;
+      const custom = val === "__custom__";
       urlCustom.classList.toggle("hidden", !custom);
       urlHint.classList.toggle("hidden", !custom);
     };
-    const syncApp = () => {
-      const custom = appPreset.value === "__custom__";
+    const syncApp = (val) => {
+      appPresetVal = val;
+      const custom = val === "__custom__";
       appCustom.classList.toggle("hidden", !custom);
       appHint.classList.toggle("hidden", !custom);
     };
-    urlPreset?.addEventListener("change", syncUrl);
-    appPreset?.addEventListener("change", syncApp);
-    $("#le-url-edit")?.addEventListener("click", () => { urlPreset.value = "__custom__"; syncUrl(); urlCustom.focus(); });
-    $("#le-app-edit")?.addEventListener("click", () => { appPreset.value = "__custom__"; syncApp(); appCustom.focus(); });
+    this.bindCustomSelect("le-url-preset", (v) => syncUrl(v));
+    this.bindCustomSelect("le-app-preset", (v) => syncApp(v));
+    $("#le-url-edit")?.addEventListener("click", () => {
+      /* Force the URL preset dropdown to the Custom option. */
+      const root = $("#le-url-preset");
+      if (root) {
+        const btn = $("#le-url-preset-btn");
+        const menu = $("#le-url-preset-menu");
+        const opt = menu.querySelector('.custom-select-opt[data-value="__custom__"]');
+        if (opt) opt.click();
+      }
+      urlCustom.focus();
+    });
+    $("#le-app-edit")?.addEventListener("click", () => {
+      const menu = $("#le-app-preset-menu");
+      const opt = menu.querySelector('.custom-select-opt[data-value="__custom__"]');
+      if (opt) opt.click();
+      appCustom.focus();
+    });
 
     let pickedDict = { name: cfg.dictFileName || "", data: cfg.dictData || null };
     $("#le-dict-file")?.addEventListener("change", async (e) => {
@@ -429,7 +546,8 @@ const SettingsUI = {
     });
 
     $("#le-save")?.addEventListener("click", async () => {
-      const code = String($("#le-lang")?.value || originalCode || "").trim();
+      const root = $("#le-lang");
+      const code = String(root?.dataset?.value || originalCode || "").trim();
       if (!code) { toast(t("select_language") || "Select a language"); return; }
       const list = Array.isArray(state.settings.studyLangs) ? [...state.settings.studyLangs] : [];
       if (!originalCode && list.some(l => l.code === code)) { toast(t("language_exists") || "Language already added"); return; }
@@ -437,12 +555,12 @@ const SettingsUI = {
         code,
         dictFileName: pickedDict.name || "",
         dictData: pickedDict.data || null,
-        dictUrlMode: urlPreset.value === "__custom__" ? "custom" : "preset",
-        dictUrlPreset: urlPreset.value === "__custom__" ? (cfg.dictUrlPreset || (ONLINE_PRESETS[0]||{}).id) : urlPreset.value,
-        dictUrl: urlPreset.value === "__custom__" ? String(urlCustom.value || "").trim() : "",
-        appUriMode: appPreset.value === "__custom__" ? "custom" : "preset",
-        appUriPreset: appPreset.value === "__custom__" ? (cfg.appUriPreset || (DICT_APP_PRESETS[0]||{}).id) : appPreset.value,
-        appUri: appPreset.value === "__custom__" ? String(appCustom.value || "").trim() : "",
+        dictUrlMode: urlPresetVal === "__custom__" ? "custom" : "preset",
+        dictUrlPreset: urlPresetVal === "__custom__" ? (cfg.dictUrlPreset || (ONLINE_PRESETS[0]||{}).id) : urlPresetVal,
+        dictUrl: urlPresetVal === "__custom__" ? String(urlCustom.value || "").trim() : "",
+        appUriMode: appPresetVal === "__custom__" ? "custom" : "preset",
+        appUriPreset: appPresetVal === "__custom__" ? (cfg.appUriPreset || (DICT_APP_PRESETS[0]||{}).id) : appPresetVal,
+        appUri: appPresetVal === "__custom__" ? String(appCustom.value || "").trim() : "",
       };
       const idx = list.findIndex(l => l.code === (originalCode || code));
       if (idx >= 0) list[idx] = { ...list[idx], ...next }; else list.push(next);
@@ -461,10 +579,23 @@ const SettingsUI = {
       this.render();
     }));
 
-    $("#ui-lang-select")?.addEventListener("change", async (e) => { await Settings.save("uiLang", e.target.value); this.render(); Nav.switch(Nav.currentTab); });
-    $("#native-lang-select")?.addEventListener("change", async (e) => { await Settings.save("nativeLang", e.target.value); });
-    $("#theme-select")?.addEventListener("change", async (e) => { await Settings.save("theme", e.target.value); });
-    $("#accent-select")?.addEventListener("change", async (e) => { await Settings.save("accent", e.target.value); });
+    /* Custom dropdowns (replacing the former native <select>s). */
+    this.bindCustomSelect("ui-lang-select", async (v) => {
+      await Settings.save("uiLang", v);
+      this.render();
+      Nav.switch(Nav.currentTab);
+    });
+    this.bindCustomSelect("native-lang-select", async (v) => { await Settings.save("nativeLang", v); });
+    this.bindCustomSelect("theme-select", async (v) => { await Settings.save("theme", v); });
+    this.bindCustomSelect("accent-select", async (v) => { await Settings.save("accent", v); });
+    this.bindCustomSelect("font-family-select", async (v) => { await Settings.save("fontFamily", v); this.renderPreview(); if (Reader.text) Reader.render(); });
+    this.bindCustomSelect("tts-voice-select", async (v) => { await Settings.save("ttsVoiceURI", v); });
+    this.bindCustomSelect("align-select", async (v) => { await Settings.save("textAlign", v); this.renderPreview(); if (Reader.text) { Reader.render(); Reader.renderToolbar(); } });
+
+    /* Click-away closes any open custom-select menu. */
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest || !e.target.closest(".custom-select")) this._closeAllCustomSelects();
+    }, { capture: true });
 
     $("#study-lang-add")?.addEventListener("click", () => this.openLangEditor(null, icon));
     $$("#study-lang-tags [data-edit-lang]").forEach(btn => btn.addEventListener("click", () => this.openLangEditor(btn.dataset.editLang, icon)));
@@ -475,29 +606,6 @@ const SettingsUI = {
     $("#tl-font-size-range")?.addEventListener("input", async (e) => { const v = parseInt(e.target.value, 10); $("#sp-tls-val").textContent = v + "px"; await Settings.save("translationFontSize", v); syncPreview(); });
     $("#line-height-range")?.addEventListener("input", async (e) => { const v = parseFloat(e.target.value); $("#sp-lh-val").textContent = v; await Settings.save("lineHeight", v); syncPreview(); });
     $("#para-spacing-range")?.addEventListener("input", async (e) => { const v = parseInt(e.target.value, 10); $("#sp-ps-val").textContent = v + "px"; await Settings.save("paraSpacing", v); syncPreview(); });
-    $("#font-family-select")?.addEventListener("change", async (e) => { const v=e.target.value; const map={serif:"Georgia,'Times New Roman',serif",sans:"-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif",mono:"'SF Mono',Menlo,Consolas,monospace"}; e.target.style.fontFamily = map[v] || "inherit"; await Settings.save("fontFamily", v); syncPreview(); });
-    // alignment custom dropdown
-    const alignSel = $("#align-select");
-    const alignBtn = $("#align-select-btn");
-    const alignMenu = $("#align-select-menu");
-    const alignVal = $("#align-select-value");
-    const setAlignUI = (v) => {
-      const opt = alignMenu?.querySelector(`.custom-select-opt[data-value="${CSS.escape(v)}"]`);
-      if (alignVal) alignVal.innerHTML = opt ? opt.innerHTML : esc(v);
-      alignMenu?.querySelectorAll(".custom-select-opt").forEach(o => o.classList.toggle("selected", o.dataset.value === v));
-      alignSel?.setAttribute("data-value", v);
-    };
-    setAlignUI(state.settings.textAlign || "left");
-    alignBtn?.addEventListener("click", (e) => { e.preventDefault(); const open = alignMenu.classList.toggle("open"); alignBtn.setAttribute("aria-expanded", open?"true":"false"); });
-    alignMenu?.querySelectorAll(".custom-select-opt").forEach(opt => opt.addEventListener("click", async () => {
-      const v = opt.dataset.value;
-      await Settings.save("textAlign", v);
-      setAlignUI(v);
-      alignMenu.classList.remove("open");
-      alignBtn.setAttribute("aria-expanded","false");
-      syncPreview();
-    }));
-    document.addEventListener("click", (e) => { if (alignSel && !alignSel.contains(e.target)) { alignMenu?.classList.remove("open"); alignBtn?.setAttribute("aria-expanded","false"); } }, { capture: true });
 
     const bindToggle = (id, key, onChange) => {
       const el = $(id); if (!el) return;
@@ -513,7 +621,6 @@ const SettingsUI = {
     bindToggle("#toggle-transcription", "trActive", async (v) => Settings.save("trActive", v ? [0,1] : []));
     bindToggle("#toggle-vocab", "highlightVocabulary", async (v) => Settings.save("highlightVocabulary", v));
 
-    $("#tts-voice-select")?.addEventListener("change", async (e) => { await Settings.save("ttsVoiceURI", e.target.value); });
     $("#tts-open-system")?.addEventListener("click", () => TTS.openSystemSettings());
 
     $("#btn-export")?.addEventListener("click", async () => { await Backup.exportAll(); toast(t("export_done")); });

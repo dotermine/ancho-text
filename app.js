@@ -1,62 +1,62 @@
 /* ============================================================
-   AnchoText v4.2 — bootstrap & global event wiring
+   AnchoText v5 — bootstrap & global event wiring
    The app is split into modules, loaded in this order:
      js/i18n.js    — localization dictionaries + t()/applyI18n()
      js/flags.js   — offline flag icons (Twemoji, CC-BY 4.0)
      js/core.js    — constants, state, DB, SM-2, Speech, Settings,
-                     Backup, Nav, Modal, DictLinks, SearchSelect
+                     Backup, Nav, Modal, DictLinks, SearchSelect,
+                     CustomDropdown, text↔card helpers
      js/sheetio.js — offline XLSX/CSV generation & parsing
-     js/library.js — Library tab
-     js/read.js    — Read tab, Reader, word sheet, import wizard
-     js/quiz.js    — Quiz tab (SRS loop)
+     js/library.js — Library tab (catalog, sort/filter, word decks)
+     js/read.js    — Read tab (direct-to-reader), Reader, corner
+                     hub, typography sheet, word sheet, import
+     js/quiz.js    — Quiz tab (SRS / loop sessions)
      js/settings.js— Settings tab
    ============================================================ */
 
 function wireGlobal() {
   $$(".tab").forEach(tab => tab.addEventListener("click", () => Nav.switch(tab.dataset.tab)));
 
-  // Reader top bar
+  /* Reader top bar — close returns to the Library tab */
   $("#reader-close")?.addEventListener("click", () => Reader.close());
-  $("#reader-settings-btn")?.addEventListener("click", () => {
-    const p = $("#reader-settings-panel");
-    if (p.hidden) ReaderSettings.open(); else ReaderSettings.close();
-  });
-  $("#rsp-close")?.addEventListener("click", () => ReaderSettings.close());
 
-  // Player bar
+  /* Floating corner hub */
+  $("#hub-main-btn")?.addEventListener("click", () => Reader.hubToggle());
+  $("#hub-typo-btn")?.addEventListener("click", () => { Reader.hubClose(); TypeSheet.open(); });
+  $("#type-sheet-backdrop")?.addEventListener("click", () => TypeSheet.close());
+  $("#ts-close")?.addEventListener("click", () => TypeSheet.close());
+
+  /* Audio capsule */
   $("#btn-play")?.addEventListener("click", () => Reader.togglePlay());
   $("#btn-prev")?.addEventListener("click", () => Reader.prev());
   $("#btn-next")?.addEventListener("click", () => Reader.next());
   $("#speed-btn")?.addEventListener("click", () => Reader.cycleSpeed());
 
-  // Toolbar toggles — the three tool buttons live in .text-toggles now
+  /* Text layer capsule — translation / highlight / transcription
+     (transcription buttons are rendered per text, so wire them
+     through a delegated listener on the capsule). */
   $("#btn-translation")?.addEventListener("click", () => Reader.toggleTranslation());
-  $("#btn-transcription")?.addEventListener("click", () => Reader.toggleTranscription());
   $("#btn-highlight")?.addEventListener("click", () => Reader.toggleHighlight());
+  $("#hub-layer")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tr-idx]");
+    if (b) Reader.toggleTrIdx(parseInt(b.dataset.trIdx, 10));
+  });
 
-  // FAB (+) — opens the import modal (Ready JSON / TXT file)
+  /* FAB (+) — opens the import modal (Ready JSON / TXT file).
+     Importing lives exclusively in the Library tab. */
   $("#fab-add")?.addEventListener("click", () => ImportWizard.openAddText());
 
-  // Fallback menu
+  /* Fallback menu */
   $("#fb-dict-app")?.addEventListener("click", () => FallbackMenu.openDictApp());
   $("#fb-web")?.addEventListener("click", () => FallbackMenu.openWebService());
   $("#fb-share")?.addEventListener("click", () => FallbackMenu.share());
   $("#fallback-menu-backdrop")?.addEventListener("click", () => FallbackMenu.close());
 
-  // Word sheet backdrop
+  /* Word sheet backdrop */
   $("#word-sheet-backdrop")?.addEventListener("click", () => WordSheet.close());
 
-  // Modal backdrop
+  /* Modal backdrop */
   $("#modal-backdrop")?.addEventListener("click", () => UI.closeModal());
-
-  // Reader settings panel outside click
-  document.addEventListener("click", (e) => {
-    const p = $("#reader-settings-panel");
-    if (!p || p.hidden) return;
-    if (p.contains(e.target)) return;
-    if (e.target.closest("#reader-settings-btn")) return;
-    ReaderSettings.close();
-  });
 }
 
 /* ---------- Boot ---------- */

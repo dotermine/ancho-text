@@ -1,18 +1,23 @@
-﻿/* ============================================================
-   AnchoText v4.3 вЂ” Quiz tab module
-   - Unified "Study material" card: live selected-words badge +
-     "N texts" button that opens a two-level bottom sheet
-     (texts в†’ individual saved words) with live search.
-   - Front / Back card-face configuration (Word, Word Translation,
-     Sentence, Sentence Translation) with clean tinted active
-     states; at least one field always active per side.
-   - "Start practice (N)" includes ALL selected words regardless
-     of SRS due timestamps, while ratings (Again/Hard/Good/Easy)
-     still update the SM-2 intervals.
+/* ============================================================
+   AnchoText v5 — Quiz tab module
+   Compact, scannable setup screen:
+   - Card type toggle pills (Choice / Input) with inline SVG icons
+   - Custom study-material dropdown (#material-select): All texts
+     or individual texts as "Title (Source → Target)" with flags
+   - Evaluation mode segmented control: Spaced Repetition
+     (4-button Anki rating) or Loop (Don't know / Know loop)
+   - Display order dropdown (#order-dropdown: Added / A–Z / Random)
+     + square direction toggle (#order-dir-btn, disabled on Random)
+   - Scrollable selected-words preview (max-height 116px)
+   - Card faces collapsed into a <details> accordion
+     ("Front: X • Back: Y") with exactly five standardized options
+   - "Start practice" CTA anchored at the bottom with a pill badge
+   Active session: two-line source badge with flags + document
+   title, typed input with compact color-coded feedback banner,
+   interval-labelled rating buttons, and a persistent bottom tab
+   bar with .nav-btn/.tab active on Quiz.
    ============================================================ */
 
-const QCB_CHECK = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-const QCB_DASH = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
 const pluralLabel = window.pluralLabel || ((type, count) => {
   const n = Number(count) || 0;
   if (typeof t === "function") {
@@ -23,7 +28,24 @@ const pluralLabel = window.pluralLabel || ((type, count) => {
   return `${n} ${type}${n === 1 ? "" : "s"}`;
 });
 
+/* Shared inline SVG icons */
+const QUIZ_ICONS = {
+  choice: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="m8 15 2 2 4-4"/></svg>',
+  input: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01"/><path d="M10 10h.01"/><path d="M14 10h.01"/><path d="M18 10h.01"/><path d="M7 14h10"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 13.5"/></svg>',
+  repeat: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
+  plusCircle: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>',
+  sort: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 7 12 3 16 7"/><polyline points="8 17 12 21 16 17"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18h2.5a4 4 0 0 0 3.4-1.9L10 12l2.1-4.1A4 4 0 0 1 15.5 6H18"/><path d="m18 3 3 3-3 3"/><path d="M2 6h2.5a4 4 0 0 1 3.4 1.9L10 12"/><path d="m18 15 3 3-3 3"/><path d="M10 12l2.1 4.1a4 4 0 0 0 3.4 1.9H18"/></svg>',
+  book: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+  doc: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+  checkCircle: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="8 12.5 11 15.5 16 9.5"/></svg>',
+  xCircle: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg>'
+};
+
 const Quiz = {
+  /* Card-face field registry — the exact five standardized options
+     for both FRONT and BACK columns (Title Case in every locale). */
   FIELDS: [
     ["word", "target_word"],
     ["transcription", "transcription"],
@@ -35,9 +57,10 @@ const Quiz = {
   DEFAULT_BACK: ["transcription", "wordTranslation", "sentence", "sentenceTranslation"],
   /* old field ids */
   FIELD_MIGRATION: { translation: "wordTranslation", example: "sentence", exampleTranslation: "sentenceTranslation" },
+  /* Training modes: compact pills — Choice (flip) / Input (typed) */
   MODES: [
-    ["flashcards", "flashcards_mode", "Flashcards (Anki-style)"],
-    ["typed", "typed_mode", "Typed Answer (Anki-style)"]
+    ["flashcards", "choice_mode"],
+    ["typed", "input_mode"]
   ],
 
   normalizedModes() {
@@ -57,10 +80,17 @@ const Quiz = {
     return modes[Math.floor(Math.random() * modes.length)];
   },
 
-  _sheet: null,        /* { backdrop, sheet } вЂ” created on demand */
-  _sheetGroups: null,  /* [{ id, text|null, cards }] вЂ” captured on sheet open */
-  _sheetSel: null,     /* Set of selected card ids вЂ” captured on sheet open */
-  _expanded: new Set(),
+  /* Evaluation mode: 'srs' (4-button Anki rating) | 'loop' */
+  evalMode() { return state.settings.quizEval === "loop" ? "loop" : "srs"; },
+
+  /* Refresh the setup counters (debounced) when the study deck
+     changes from outside the Quiz tab (Library word dropdown). */
+  _refreshTimer: null,
+  refreshIfVisible() {
+    if (Nav.currentTab !== "quiz" || state.quiz.state !== "setup") return;
+    clearTimeout(this._refreshTimer);
+    this._refreshTimer = setTimeout(() => this.renderSetup(), 60);
+  },
 
   async render() {
     if (state.quiz.state === "active") this.renderActive();
@@ -68,107 +98,188 @@ const Quiz = {
   },
 
   /* ============================================================
-     Setup screen вЂ” Study material card + face config + start CTA
+     Setup screen — compact, scannable layout
      ============================================================ */
   async renderSetup() {
     $("#quiz-setup").hidden = false;
     $("#quiz-active").hidden = true;
 
+    /* Always read live from IndexedDB so newly added texts/cards
+       appear immediately. */
     const all = await state.db.getAll("cards");
     state.cards = all;
     const texts = (await state.db.getAll("texts")).sort((a, b) => b.createdAt - a.createdAt);
     state.texts = texts;
 
-    const groups = this.buildGroups(all, texts);
-    const sel = this.effectiveSelection(all);
-    const selCount = sel.size;
-    const activeTexts = groups.filter(g => g.cards.some(c => sel.has(c.id))).length;
+    const material = state.settings.quizMaterial && state.settings.quizMaterial !== "all"
+      && texts.some(t => t.id === state.settings.quizMaterial)
+      ? state.settings.quizMaterial : "all";
+    const pool = this.resolvePool(all, texts, material);
+    const modes = this.normalizedModes();
+    const evalMode = this.evalMode();
+    const order = state.settings.quizOrder || "added";
+    const dir = state.settings.quizOrderDir === "desc" ? "desc" : "asc";
 
     const setupContainer = $("#quiz-setup");
-    const modes = this.normalizedModes();
-    const modeChecks = this.MODES.map(([key, i18nKey, fallback]) => {
-      const on = modes.includes(key);
-      return `
-        <label class="quiz-mode-check ${on ? "active" : ""}">
-          <input type="checkbox" data-quiz-mode="${key}" ${on ? "checked" : ""} />
-          <span class="quiz-mode-box" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-          <span class="quiz-mode-label">${esc(t(i18nKey) || fallback)}</span>
-        </label>`;
-    }).join("");
+
+    /* --- Material dropdown options: All texts / individual texts
+           formatted "Title (Source → Target)" with SVG flags --- */
+    const materialOptions = [
+      { value: "all", label: t("all_texts"), icon: QUIZ_ICONS.book }
+    ].concat(texts.map(x => ({
+      value: x.id,
+      label: `${x.title} (${langName(x.src)} → ${langName(x.tgt)})`,
+      html: flagBadge(x.src, "sm") + flagBadge(x.tgt, "sm")
+    })));
+
+    /* --- Display order options --- */
+    const orderOptions = [
+      { value: "added", label: t("order_added"), icon: QUIZ_ICONS.plusCircle },
+      { value: "alpha", label: dir === "desc" ? t("order_za") : t("order_az"), icon: QUIZ_ICONS.sort },
+      { value: "random", label: t("order_random"), icon: QUIZ_ICONS.shuffle }
+    ];
 
     setupContainer.innerHTML = `
       <div class="study-card">
         <div class="study-head">
-          <span class="study-title">${esc(t("training_mode") || "Training mode")}</span>
+          <span class="study-title">${esc(t("training_mode"))}</span>
         </div>
-        <div class="quiz-mode-list" id="quiz-mode-list">${modeChecks}</div>
-        <div class="set-muted" style="font-size:12px;margin-top:2px;">${esc(t("mixed_mode_hint") || "Select both for a mixed session.")}</div>
+        <div class="mode-pills">
+          ${this.MODES.map(([key, i18nKey]) => {
+            const on = modes.includes(key);
+            const pillPressed = on ? "true" : "false";
+            return `
+            <button class="mode-pill ${on ? "active" : ""}" data-mode-pill="${key}" type="button" aria-pressed="${pillPressed}">
+              ${key === "flashcards" ? QUIZ_ICONS.choice : QUIZ_ICONS.input}
+              <span>${esc(t(i18nKey))}</span>
+            </button>`;
+          }).join("")}
+        </div>
+        <div class="set-muted">${esc(t("mixed_mode_hint"))}</div>
       </div>
 
       <div class="study-card">
         <div class="study-head">
           <span class="study-title">${esc(t("study_material"))}</span>
-          <span class="study-badge">${esc(pluralLabel("word", selCount))}</span>
+          <span class="study-badge">${esc(pluralLabel("word", pool.length))}</span>
         </div>
-        <button class="study-select-btn" id="study-select" type="button" aria-haspopup="dialog">
-          <span class="study-count">${esc(pluralLabel("text", activeTexts))}</span>
-          <svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        ${CustomDropdown.html("material-select", materialOptions, material)}
+      </div>
+
+      <div class="study-card">
+        <div class="study-head">
+          <span class="study-title">${esc(t("eval_mode"))}</span>
+        </div>
+        <div class="eval-seg">
+          <button class="eval-btn ${evalMode === "srs" ? "active" : ""}" data-eval="srs" type="button">${QUIZ_ICONS.clock}<span>${esc(t("spaced_repetition"))}</span></button>
+          <button class="eval-btn ${evalMode === "loop" ? "active" : ""}" data-eval="loop" type="button">${QUIZ_ICONS.repeat}<span>${esc(t("loop_mode"))}</span></button>
+        </div>
+      </div>
+
+      <div class="study-card">
+        <div class="study-head">
+          <span class="study-title">${esc(t("display_order"))}</span>
+        </div>
+        <div class="order-row">
+          ${CustomDropdown.html("order-dropdown", orderOptions, order)}
+          <button class="order-dir-btn ${dir}" id="order-dir-btn" type="button" title="${esc(dir === "asc" ? t("order_az") : t("order_za"))}" aria-label="${esc(t("display_order"))}" ${order === "random" ? "disabled" : ""}>
+            <svg class="dir-arrow" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+          </button>
+        </div>
+        <div class="queue-preview">
+          <div class="qp-head">
+            <span class="qp-title">${esc(t("queue_preview"))}</span>
+            <span class="qp-badge">${pool.length}</span>
+          </div>
+          <div class="qp-list">
+            ${pool.slice(0, 500).map((c, i) => `
+              <div class="qp-row">
+                <span class="qp-idx">${i + 1}</span>
+                <span class="qp-word">${esc(c.word)}</span>
+                <span class="qp-trans">${esc(c.translation || "—")}</span>
+              </div>`).join("") || `<div class="qp-empty">${esc(t("no_cards"))}</div>`}
+          </div>
+        </div>
+      </div>
+
+      ${this.faceConfigHtml()}
+
+      <div class="quiz-start-wrap">
+        <button class="btn btn-primary quiz-start-btn" id="quiz-start" type="button" ${pool.length ? "" : "disabled"}>
+          ${esc(t("start_practice").replace(/\s*\(\{n\}\)\s*/, ""))}
+          <span class="qp-badge">${pool.length}</span>
         </button>
       </div>
-      ${this.faceConfigHtml()}
-      <button class="btn btn-primary quiz-start-btn" id="quiz-start" type="button" ${selCount ? "" : "disabled"}>${esc(t("start_practice").replace("{n}", selCount))}</button>
       ${!all.length ? `<div class="quiz-empty"><p>${esc(t("no_cards"))}</p></div>` : ""}
     `;
 
-    $("#study-select")?.addEventListener("click", () => this.openSheet());
-    $("#quiz-start")?.addEventListener("click", () => this.start());
-    this.bindFaceChips();
-    $$("#quiz-mode-list [data-quiz-mode]").forEach(cb => {
-      cb.addEventListener("change", async () => {
-        const selected = $$("#quiz-mode-list [data-quiz-mode]").filter(x => x.checked).map(x => x.dataset.quizMode);
-        if (!selected.length) { cb.checked = true; toast(t("select_at_least_one_mode") || "Select at least one mode"); return; }
-        await this.setModes(selected);
-        $$("#quiz-mode-list .quiz-mode-check").forEach(lbl => {
-          const inp = lbl.querySelector("input");
-          lbl.classList.toggle("active", !!inp?.checked);
-        });
-      });
-    });
-  },
-
-  /* ---------- Data helpers ---------- */
-
-  /* Groups the saved words (SRS cards) by their source text:
-     card.textId first, then word-matching against text.w for
-     legacy cards, leftovers go into an "Other words" group. */
-  buildGroups(cards, texts) {
-    const byId = new Map((texts || []).map(x => [x.id, x]));
-    const byWord = new Map();
-    (texts || []).forEach(x => (x.w || []).forEach(item => {
-      const k = String(item?.[0] || "").toLowerCase();
-      if (k && !byWord.has(k)) byWord.set(k, x.id);
+    /* Card type pills — at least one mode must stay selected */
+    $$("[data-mode-pill]").forEach(btn => btn.addEventListener("click", async () => {
+      const key = btn.dataset.modePill;
+      const cur = this.normalizedModes();
+      let next;
+      if (cur.includes(key)) {
+        if (cur.length === 1) { toast(t("select_at_least_one_mode")); return; }
+        next = cur.filter(k => k !== key);
+      } else next = [...cur, key];
+      await this.setModes(next);
+      await this.renderSetup();
     }));
-    const groups = new Map();
-    const other = [];
-    for (const c of cards) {
-      const tid = (c.textId && byId.has(c.textId)) ? c.textId : byWord.get(String(c.word || "").toLowerCase());
-      if (!tid) { other.push(c); continue; }
-      if (!groups.has(tid)) groups.set(tid, { id: tid, text: byId.get(tid), cards: [] });
-      groups.get(tid).cards.push(c);
-    }
-    const list = [...groups.values()];
-    list.sort((a, b) => (b.text?.createdAt || 0) - (a.text?.createdAt || 0));
-    if (other.length) list.push({ id: "__other", text: null, cards: other });
-    return list;
+
+    CustomDropdown.bind("material-select", async (v) => {
+      await Settings.save("quizMaterial", v);
+      await this.renderSetup();
+    });
+
+    $$("[data-eval]").forEach(btn => btn.addEventListener("click", async () => {
+      await Settings.save("quizEval", btn.dataset.eval);
+      await this.renderSetup();
+    }));
+
+    CustomDropdown.bind("order-dropdown", async (v) => {
+      await Settings.save("quizOrder", v);
+      await this.renderSetup();
+    });
+
+    $("#order-dir-btn")?.addEventListener("click", async () => {
+      await Settings.save("quizOrderDir", state.settings.quizOrderDir === "desc" ? "asc" : "desc");
+      await this.renderSetup();
+    });
+
+    this.bindFaceChips();
+    $("#quiz-start")?.addEventListener("click", () => this.start());
   },
 
-  /* Effective selection: { all: true } в†’ every card; otherwise the
-     stored custom id list (filtered to cards that still exist). */
-  effectiveSelection(cards) {
-    const s = state.settings.quizCardSel;
-    if (!s || s.all !== false) return new Set(cards.map(c => c.id));
-    const known = new Set(cards.map(c => c.id));
-    return new Set((s.ids || []).filter(id => known.has(id)));
+  /* ---------- Queue resolution (material + order + direction) ---------- */
+
+  /* Material filter: 'all' → every card; a text id → the cards that
+     belong to that text (explicit textId, or legacy word matches). */
+  poolForMaterial(cards, texts, material) {
+    if (!material || material === "all") return [...cards];
+    const text = (texts || state.texts || []).find(t => t.id === material);
+    if (!text) return [...cards];
+    return cardsForText(text, cards);
+  },
+
+  /* Resolve the exact queue order: Added (creation time), A–Z / Z–A
+     (locale-aware word compare) or Random (Fisher–Yates shuffle of
+     both words and card types together). */
+  resolvePool(cards, texts, material) {
+    let pool = this.poolForMaterial(cards, texts, material);
+    const order = state.settings.quizOrder || "added";
+    const dir = state.settings.quizOrderDir === "desc" ? -1 : 1;
+    if (order === "alpha") {
+      const loc = state.settings.uiLang || "en";
+      pool.sort((a, b) => dir * String(a.word || "").localeCompare(String(b.word || ""), loc, { sensitivity: "base", numeric: true }));
+    } else if (order === "random") {
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+    } else {
+      pool.sort((a, b) => dir * ((cardTs(a) || 0) - (cardTs(b) || 0)));
+    }
+    return pool;
   },
 
   /* ---------- Front / Back face configuration ---------- */
@@ -181,7 +292,8 @@ const Quiz = {
     return known.filter(k => cur.includes(k));
   },
 
-
+  /* Card faces collapsed into a compact <details> accordion whose
+     summary shows the active face count (Front: X • Back: Y). */
   faceConfigHtml() {
     const front = this.normalizedFields("frontFields");
     const back = this.normalizedFields("backFields");
@@ -190,22 +302,32 @@ const Quiz = {
       return `<button class="face-chip ${on ? "active" : ""}" data-side="${side}" data-key="${key}" type="button">${esc(t(i18nKey))}</button>`;
     }).join("");
     return `
-      <div class="flashcard-settings">
-        <div class="flashcard-settings-title">${esc(t("card_faces"))}</div>
-        <div class="face-columns">
-          <div class="face-col">
-            <div class="face-col-head">${esc(t("front"))}</div>
-            ${chip(front, "front")}
-          </div>
-          <div class="face-col">
-            <div class="face-col-head">${esc(t("back"))}</div>
-            ${chip(back, "back")}
+      <details class="set-details faces-details" ${this._facesOpen ? "open" : ""}>
+        <summary class="set-summary">
+          <span class="set-summary-title">${esc(t("card_faces"))}</span>
+          <span class="set-summary-right">
+            <span class="faces-summary">${esc(t("front"))}: ${front.length} • ${esc(t("back"))}: ${back.length}</span>
+            <svg class="set-chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </span>
+        </summary>
+        <div class="set-body">
+          <div class="face-columns">
+            <div class="face-col">
+              <div class="face-col-head">${esc(t("front"))}</div>
+              ${chip(front, "front")}
+            </div>
+            <div class="face-col">
+              <div class="face-col-head">${esc(t("back"))}</div>
+              ${chip(back, "back")}
+            </div>
           </div>
         </div>
-      </div>`;
+      </details>`;
   },
 
   bindFaceChips() {
+    const det = $(".faces-details");
+    det?.addEventListener("toggle", () => { this._facesOpen = det.open; });
     $$(".face-chip").forEach(el => el.addEventListener("click", async () => {
       const group = el.dataset.side === "front" ? "frontFields" : "backFields";
       const key = el.dataset.key;
@@ -221,177 +343,18 @@ const Quiz = {
   },
 
   /* ============================================================
-     Two-level selection bottom sheet (texts в†’ individual words)
-     ============================================================ */
-  ensureSheet() {
-    if (this._sheet) return;
-    const backdrop = document.createElement("div");
-    backdrop.id = "quiz-sheet-backdrop";
-    backdrop.hidden = true;
-    const sheet = document.createElement("div");
-    sheet.id = "quiz-sheet";
-    sheet.hidden = true;
-    sheet.setAttribute("role", "dialog");
-    sheet.setAttribute("aria-modal", "true");
-    sheet.innerHTML = `
-      <div class="qs-head">
-        <div class="qs-title">${esc(t("study_material"))}</div>
-        <button class="btn btn-primary qs-done" id="qs-done" type="button">${esc(t("done"))}</button>
-      </div>
-      <input type="text" id="qs-search" class="qs-search" autocomplete="off" placeholder="${esc(t("search_texts_words"))}" />
-      <div class="qs-list" id="qs-list"></div>
-    `;
-    document.body.appendChild(backdrop);
-    document.body.appendChild(sheet);
-    this._sheet = { backdrop, sheet };
-    $("#qs-done").addEventListener("click", () => this.closeSheet());
-    backdrop.addEventListener("click", () => this.closeSheet());
-    $("#qs-search").addEventListener("input", (e) => this.renderSheetList(e.target.value));
-  },
-
-  openSheet() {
-    this.ensureSheet();
-    const { backdrop, sheet } = this._sheet;
-    this._sheetGroups = this.buildGroups(state.cards || [], state.texts || []);
-    this._sheetSel = this.effectiveSelection(state.cards || []);
-    this._expanded = new Set();
-    $("#qs-search").value = "";
-    backdrop.hidden = false;
-    sheet.hidden = false;
-    sheet.setAttribute("aria-hidden", "false");
-    this.renderSheetList("");
-  },
-
-  closeSheet() {
-    if (!this._sheet) return;
-    this._sheet.backdrop.hidden = true;
-    this._sheet.sheet.hidden = true;
-    this._sheet.sheet.setAttribute("aria-hidden", "true");
-    this._sheetGroups = null;
-    this._sheetSel = null;
-    this._expanded = new Set();
-    /* Done: close the sheet and refresh the main screen counters. */
-    this.renderSetup();
-  },
-
-  renderSheetList(query) {
-    const host = document.getElementById("qs-list");
-    if (!host || !this._sheetGroups) return;
-    const q = String(query || "").trim().toLowerCase();
-    const groups = this._sheetGroups;
-    const sel = this._sheetSel;
-
-    if (!groups.length) {
-      host.innerHTML = `<div class="qs-empty">${esc(t("no_saved_words"))}</div>`;
-      return;
-    }
-
-    let html = "";
-    for (const g of groups) {
-      const title = g.text ? String(g.text.title || "") : t("other_words");
-      /* Search filters text titles AND individual words/translations. */
-      const cards = q ? g.cards.filter(c =>
-        String(c.word || "").toLowerCase().includes(q) ||
-        String(c.translation || "").toLowerCase().includes(q)) : g.cards;
-      const titleMatch = !q || title.toLowerCase().includes(q);
-      if (q && !titleMatch && !cards.length) continue;
-
-      const total = g.cards.length;
-      const selectedCount = g.cards.filter(c => sel.has(c.id)).length;
-      const cbState = total && selectedCount === total ? "checked" : selectedCount > 0 ? "ind" : "off";
-      const isOpen = q ? true : this._expanded.has(g.id);
-      const langSub = g.text
-        ? `${langName(g.text.src)} в†’ ${langName(g.text.tgt)}`
-        : langName(g.cards[0]?.src);
-
-      html += `
-        <div class="qs-group ${isOpen ? "open" : ""}" data-gid="${esc(g.id)}">
-          <div class="qs-text-head" data-gid="${esc(g.id)}">
-            <button class="qcb ${cbState}" data-qcb-text="${esc(g.id)}" type="button" aria-label="Toggle all words">
-              ${cbState === "checked" ? QCB_CHECK : cbState === "ind" ? QCB_DASH : ""}
-            </button>
-            ${g.text ? flagBadge(g.text.src) : `<span class="lang-flag">${esc(String(g.cards[0]?.src || "?").slice(0, 2).toUpperCase())}</span>`}
-            <div class="qs-text-meta">
-              <div class="qs-text-title">${esc(title)}</div>
-              <div class="qs-text-sub">${selectedCount}/${esc(pluralLabel("word", total))} В· ${esc(langSub)}</div>
-            </div>
-            <button class="qs-expand-btn" type="button" aria-label="Expand words" aria-expanded="${isOpen}">
-              <svg class="qs-chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-            </button> 
-          </div>
-          <div class="qs-words">
-            ${cards.map(c => `
-              <div class="qs-word">
-                <button class="qcb sm ${sel.has(c.id) ? "checked" : "off"}" data-qcb-word="${esc(c.id)}" type="button" aria-label="Toggle word">
-                  ${sel.has(c.id) ? QCB_CHECK : ""}
-                </button>
-                <span class="qs-word-label">${esc(c.word)}${String(c.translation || "").trim() ? ` вЂ” ${esc(c.translation)}` : ""}</span>
-              </div>
-            `).join("")}
-          </div>
-        </div>`;
-    }
-
-    host.innerHTML = html || `<div class="qs-empty">${esc(t("no_results"))}</div>`;
-
-    $$("[data-qcb-text]", host).forEach(btn => btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.toggleTextGroup(btn.dataset.qcbText);
-    }));
-    $$("[data-qcb-word]", host).forEach(btn => btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.toggleWord(btn.dataset.qcbWord);
-    }));
-    $$(".qs-text-head", host).forEach(head => head.addEventListener("click", (e) => {
-      if (e.target.closest(".qcb")) return;
-      if (e.target.closest(".qs-chev")) { this.toggleExpanded(head.dataset.gid); return; }
-      this.toggleTextGroup(head.dataset.gid);
-    }));
-  },
-
-  /* Toggle every word of a text group. */
-  toggleTextGroup(gid) {
-    if (!this._sheetGroups || !this._sheetSel) return;
-    const g = this._sheetGroups.find(x => x.id === gid);
-    if (!g) return;
-    const ids = g.cards.map(c => c.id);
-    const allOn = ids.length > 0 && ids.every(id => this._sheetSel.has(id));
-    ids.forEach(id => { allOn ? this._sheetSel.delete(id) : this._sheetSel.add(id); });
-    this.persistSelection();
-    this.renderSheetList($("#qs-search")?.value || "");
-  },
-
-  /* Toggle a single word. */
-  toggleWord(cardId) {
-    if (!this._sheetSel) return;
-    this._sheetSel.has(cardId) ? this._sheetSel.delete(cardId) : this._sheetSel.add(cardId);
-    this.persistSelection();
-    this.renderSheetList($("#qs-search")?.value || "");
-  },
-
-  toggleExpanded(gid) {
-    if (this._expanded.has(gid)) this._expanded.delete(gid);
-    else this._expanded.add(gid);
-    this.renderSheetList($("#qs-search")?.value || "");
-  },
-
-  persistSelection() {
-    const ids = this._sheetSel ? [...this._sheetSel] : [];
-    state.settings.quizCardSel = { all: false, ids };
-    Settings.save("quizCardSel", state.settings.quizCardSel);
-  },
-
-  /* ============================================================
-     Practice session вЂ” ALL selected words, no artificial locks
+     Practice session — the resolved pool in its exact order
      ============================================================ */
   async start() {
     const all = await state.db.getAll("cards");
     state.cards = all;
-    const sel = this.effectiveSelection(all);
-    const pool = all.filter(c => sel.has(c.id)).sort((a, b) => (a.nextReview || 0) - (b.nextReview || 0));
+    const texts = await state.db.getAll("texts");
+    state.texts = texts;
+    const pool = this.resolvePool(all, texts);
     if (!pool.length) { toast(t("no_cards")); return; }
     state.quiz.state = "active";
-    state.quiz.queue = pool;
+    state.quiz.queue = [...pool];
+    state.quiz.total = pool.length;
     state.quiz.reviewedCount = 0;
     state.quiz.current = state.quiz.queue.shift();
     state.quiz.revealed = false;
@@ -409,9 +372,9 @@ const Quiz = {
     const card = state.quiz.current;
     if (!card) { this.backToSetup(); return; }
 
-    const remaining = state.quiz.queue.length + 1; /* + current card */
-    const reviewed = state.quiz.reviewedCount || 0;
-    const pct = Math.min(100, Math.round((reviewed / Math.max(1, reviewed + remaining)) * 100));
+    const total = state.quiz.total || (state.quiz.queue.length + 1);
+    const current = Math.min(total, (state.quiz.reviewedCount || 0) + 1);
+    const pct = total ? Math.round(((current - 1) / total) * 100) : 0;
 
     const mode = state.quiz.mode || this.pickMode();
     const front = this.normalizedFields("frontFields");
@@ -420,10 +383,11 @@ const Quiz = {
 
     const slot = (inner, backOnly) => `<div class="card-slot ${backOnly ? "back-slot" : ""} ${!backOnly || revealed ? "show" : ""}">${inner}</div>`;
 
-    /* Word block ? the speak button sits DIRECTLY BETWEEN
-       #card-word and #card-transcription (stacked, centered). */
-    const wordHtml = `
-      <div class="card-word" id="card-word">${esc(card.word)}</div>
+    /* Word → Transcription → Audio button → Word Translation →
+       Sentence → Sentence Translation (Transcription always between
+       Word and Word Translation; the audio slot follows the
+       word/transcription block). */
+    const audioHtml = `
       <button class="card-audio" id="quiz-speak" aria-label="Speak" type="button">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
@@ -432,7 +396,7 @@ const Quiz = {
       </button>`;
 
     const fieldInner = (key) => {
-      if (key === "word") return wordHtml;
+      if (key === "word") return `<div class="card-word" id="card-word">${esc(card.word)}</div>`;
       if (key === "transcription") return card.transcription ? `<div class="card-transcription" id="card-transcription">${esc(card.transcription)}</div>` : "";
       if (key === "wordTranslation") return `<div class="card-translation">${esc(card.translation || "?")}</div>`;
       if (key === "sentence") return card.example ? `<div class="card-example">${esc(card.example)}</div>` : "";
@@ -440,12 +404,41 @@ const Quiz = {
       return "";
     };
 
+    /* Front slots in canonical order, inserting the audio button
+       right after the word/transcription block. */
     let frontHtml = "";
-    front.forEach(k => { const h = fieldInner(k); if (h) frontHtml += slot(h, false); });
+    let audioDone = false;
+    for (const k of this.FIELDS.map(f => f[0])) {
+      if (!front.includes(k)) continue;
+      const h = fieldInner(k);
+      if (!h) continue;
+      frontHtml += slot(h, false);
+      if (k === "transcription" || (k === "word" && !front.includes("transcription"))) {
+        frontHtml += slot(audioHtml, false);
+        audioDone = true;
+      }
+    }
+    if (!audioDone) frontHtml += slot(audioHtml, false);
+
     let backHtml = "";
     back.filter(k => !front.includes(k)).forEach(k => { const h = fieldInner(k); if (h) backHtml += slot(h, true); });
 
-    // Typed mode: prompt with a front field (prefer translation/sentenceTranslation), answer expects word/translation depending.
+    /* Two-line source badge: flags + language direction on top,
+       document icon + source text title below. */
+    const srcTitle = this.cardSourceText(card);
+    const typeTag = `
+      <div class="q-type-tag">
+        <div class="qtt-lang">
+          ${flagBadge(card.src, "sm")}<span>${esc(langName(card.src))}</span>
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          ${flagBadge(card.tgt, "sm")}<span>${esc(langName(card.tgt))}</span>
+        </div>
+        <div class="qtt-doc">${QUIZ_ICONS.doc}<span>${esc(srcTitle || "—")}</span></div>
+      </div>`;
+
+    /* Typed mode: input + check button before the back; after
+       submitting, a compact color-coded banner (Correct / Your
+       answer) without duplicating the target translation. */
     const typed = state.quiz.typed || { value: "", submitted: false, result: null };
     const answerTarget = this.typedAnswerFor(card, front, back);
     const typedBlock = mode === "typed" ? this.renderTypedBlock(card, typed, answerTarget) : "";
@@ -456,11 +449,11 @@ const Quiz = {
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <div class="quiz-progress"><div class="quiz-progress-fill" style="width:${pct}%"></div></div>
-        <div class="quiz-count" title="${esc(t("reviewed"))}: ${reviewed} ? ${esc(t("remaining"))}: ${remaining}">${remaining}</div>
+        <div class="quiz-count" title="${esc(t("reviewed"))}: ${current - 1} · ${esc(t("remaining"))}: ${total - current + 1}">${current} / ${total}</div>
       </div>
 
-      <div class="review-card ${mode==="typed" ? "typed-mode" : ""}" id="review-card">
-        <div class="card-lang">${esc(langName(card.src))} ? ${esc(langName(card.tgt))} ${mode==="typed" ? `? ${esc(t("typed_mode_short")||"Typed")}` : ""}</div>
+      <div class="review-card ${mode === "typed" ? "typed-mode" : ""}" id="review-card">
+        ${typeTag}
         ${frontHtml}
         ${typedBlock}
         ${(revealed && backHtml) ? `<div class="card-divider"></div>${backHtml}` : ""}
@@ -498,6 +491,17 @@ const Quiz = {
     $("#typed-check")?.addEventListener("click", () => this.submitTypedAnswer());
   },
 
+  /* Title/filename of the card's source text. */
+  cardSourceText(card) {
+    const texts = state.texts || [];
+    let text = texts.find(t => t.id === card.textId) || null;
+    if (!text) {
+      const k = String(card.word || "").toLowerCase();
+      text = texts.find(t => (t.w || []).some(item => String(item?.[0] || "").toLowerCase() === k)) || null;
+    }
+    return text ? String(text.title || "") : "";
+  },
+
   typedAnswerFor(card) {
     // Determine expected answer: if front shows word, expect translation; if front shows translation, expect word.
     const front = this.normalizedFields("frontFields");
@@ -517,7 +521,7 @@ const Quiz = {
         <label class="typed-label" for="typed-answer">${esc(t("type_your_answer") || "Type your answer")}</label>
         <div class="typed-input-row">
           <input type="text" id="typed-answer" class="typed-input" value="${esc(typed.value || "")}" placeholder="${esc(t("type_here") || "Type here...")}" ${submitted ? "disabled" : ""} autocomplete="off" autocapitalize="off" spellcheck="false" />
-          ${!submitted ? `<button class="btn btn-primary typed-check-btn" id="typed-check" type="button" title="${esc(t("check")||"Check")}" aria-label="${esc(t("check")||"Check")}">
+          ${!submitted ? `<button class="btn btn-primary typed-check-btn" id="typed-check" type="button" title="${esc(t("check") || "Check")}" aria-label="${esc(t("check") || "Check")}">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
           </button>` : ""}
         </div>
@@ -540,49 +544,50 @@ const Quiz = {
     this.renderActive();
   },
 
+  /* Compact color-coded feedback banner: "Correct" or "Your answer"
+     only — the target translation is never duplicated here because
+     the revealed back face already shows it. */
   renderTypedDiff(got, expected, result) {
     const ok = !!(result && result.ok);
-    const gotSafe = esc(got || "");
-    const expSafe = esc(expected || "?");
+    const gotSafe = esc(got || "?");
     return `
       <div class="typed-result ${ok ? "ok" : "bad"}">
-        <div class="typed-result-head">${ok ? (esc(t("correct")||"Correct")) : (esc(t("incorrect")||"Incorrect"))}</div>
-        <div class="typed-result-row"><span class="typed-result-label">${esc(t("your_answer")||"Your answer")}</span><span class="typed-result-value ${ok?"":"is-bad"}">${gotSafe || "?"}</span></div>
-        <div class="typed-result-row"><span class="typed-result-label">${esc(t("correct_answer")||"Correct answer")}</span><span class="typed-result-value is-good">${expSafe}</span></div>
+        <div class="typed-result-head">${ok ? QUIZ_ICONS.checkCircle + esc(t("correct") || "Correct") : QUIZ_ICONS.xCircle + esc(t("your_answer") || "Your answer") + ": " + gotSafe}</div>
       </div>`;
   },
 
+  /* Evaluation buttons: Spaced Repetition renders 4 buttons with
+     intervals above labels; Loop renders Don't know / Know. */
   renderQuizActions(mode, revealed, typed) {
-    if (mode === "typed") {
-      if (!typed.submitted) {
-        return `<div class="typed-actions-hint set-muted" style="text-align:center;font-size:12px;">${esc(t("press_enter_to_check") || "Press Enter or tap ? to check")}</div>`;
-      }
+    if (mode === "typed" && !typed.submitted) {
+      return `<div class="typed-actions-hint set-muted">${esc(t("press_enter_to_check") || "Press Enter or tap Check")}</div>`;
+    }
+    if (mode !== "typed" && !revealed) {
+      return `<button class="btn btn-primary reveal-btn" id="quiz-reveal" type="button">${esc(t("show_answer"))}</button>`;
+    }
+    if (this.evalMode() === "loop") {
       return `
-        <div class="srs-bar">
-          <button class="srs-btn srs-again" data-quality="0" type="button">${esc(t("again"))}</button>
-          <button class="srs-btn srs-hard" data-quality="3" type="button">${esc(t("hard"))}</button>
-          <button class="srs-btn srs-good" data-quality="4" type="button">${esc(t("good"))}</button>
-          <button class="srs-btn srs-easy" data-quality="5" type="button">${esc(t("easy"))}</button>
+        <div class="srs-bar loop-bar">
+          <button class="srs-btn loop-no" data-quality="0" type="button"><span class="srs-label">${esc(t("dont_know"))}</span></button>
+          <button class="srs-btn loop-yes" data-quality="4" type="button"><span class="srs-label">${esc(t("know"))}</span></button>
         </div>`;
     }
-    if (revealed) {
-      return `
-        <div class="srs-bar">
-          <button class="srs-btn srs-again" data-quality="0" type="button">${esc(t("again"))}</button>
-          <button class="srs-btn srs-hard" data-quality="3" type="button">${esc(t("hard"))}</button>
-          <button class="srs-btn srs-good" data-quality="4" type="button">${esc(t("good"))}</button>
-          <button class="srs-btn srs-easy" data-quality="5" type="button">${esc(t("easy"))}</button>
-        </div>`;
-    }
-    return `<button class="btn btn-primary reveal-btn" id="quiz-reveal" type="button">${esc(t("show_answer"))}</button>`;
+    return `
+      <div class="srs-bar">
+        <button class="srs-btn srs-again" data-quality="0" type="button"><span class="srs-interval">&lt;1m</span><span class="srs-label">${esc(t("again"))}</span></button>
+        <button class="srs-btn srs-hard" data-quality="3" type="button"><span class="srs-interval">10m</span><span class="srs-label">${esc(t("hard"))}</span></button>
+        <button class="srs-btn srs-good" data-quality="4" type="button"><span class="srs-interval">1d</span><span class="srs-label">${esc(t("good"))}</span></button>
+        <button class="srs-btn srs-easy" data-quality="5" type="button"><span class="srs-interval">4d</span><span class="srs-label">${esc(t("easy"))}</span></button>
+      </div>`;
   },
 
   /* ============================================================
-     True SRS loop. The session covers all selected words
-     regardless of due timestamps, but every rating still updates
-     the SM-2 intervals. "Again" (quality 0) ??' SM-2 schedules a
-     1-minute relearn step and the card is re-inserted into the
-     session queue a few positions later.
+     Session engine. The queue covers the whole resolved pool;
+     every rating still updates the SM-2 intervals. In Loop mode a
+     "Don't know" card is re-queued at the END of the active
+     session and "Know" removes it from the loop. In Spaced
+     Repetition mode "Again" re-inserts the card a few positions
+     later (learning step).
      ============================================================ */
   async rate(q) {
     const card = state.quiz.current;
@@ -595,8 +600,9 @@ const Quiz = {
     state.quiz.reviewedCount = (state.quiz.reviewedCount || 0) + 1;
 
     if (q === 0) {
-      /* re-queue the lapsed card inside this session (learning step) */
-      const at = Math.min(3, state.quiz.queue.length);
+      const at = this.evalMode() === "loop"
+        ? state.quiz.queue.length                      /* end of session */
+        : Math.min(3, state.quiz.queue.length);        /* learning step */
       state.quiz.queue.splice(at, 0, updated);
     }
     await this.next();
@@ -621,6 +627,7 @@ const Quiz = {
     state.quiz.current = null;
     state.quiz.revealed = false;
     state.quiz.reviewedCount = 0;
+    state.quiz.total = 0;
     state.quiz.typed = { value: "", submitted: false, result: null };
     this.render();
   }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#09090b" />
+<meta name="theme-color" content="#000000" />
 <title>AnchoText</title>
 <link rel="manifest" href="manifest.json" />
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
@@ -15,7 +15,7 @@
 <!-- ========== SCREENS ========== -->
 <main id="app">
 
-  <!-- LIBRARY -->
+  <!-- LIBRARY (all text selection, filtering, sorting, importing and JSON exporting lives here) -->
   <section class="screen active" id="screen-library">
     <header class="screen-header"><h1 data-i18n="library">Library</h1></header>
     <div id="library-list"></div>
@@ -25,11 +25,7 @@
     </div>
   </section>
 
-  <!-- READ -->
-  <section class="screen" id="screen-read">
-    <header class="screen-header"><h1 data-i18n="read">Read</h1></header>
-    <div id="read-recent"></div>
-  </section>
+  <!-- READ (no list screen — tapping the tab opens the reader directly) -->
 
   <!-- QUIZ -->
   <section class="screen" id="screen-quiz">
@@ -82,83 +78,85 @@
   <span data-i18n="quiz">Quiz</span>
 </button>
 
-  <button class="tab" data-tab="settings" aria-label="Settings">
-    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+<button class="tab" data-tab="settings" aria-label="Settings">
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     <span data-i18n="settings">Settings</span>
-  </button>
+</button>
 </nav>
 
 <!-- ========== READER VIEW ========== -->
-<div id="reader-view" class="hidden" aria-hidden="true">
+<div id="reader-view" class="hidden" aria-hidden="true" inert>
   <div class="reader-top">
     <button class="icon-btn" id="reader-close" aria-label="Close">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
     </button>
     <div id="reader-title" class="reader-title"></div>
-    <button class="icon-btn" id="reader-settings-btn" aria-label="Reader settings">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7"/></svg>
-    </button>
+    <span class="reader-top-spacer" aria-hidden="true"></span>
   </div>
 
   <div id="reader-content"></div>
 
-  <!-- PLAYER BAR + consolidated toolbar (all toggles live here now) -->
-  <div class="player-bar">
-    <button class="icon-btn" id="btn-prev" aria-label="Previous">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
-    </button>
-    <button class="play-btn" id="btn-play" aria-label="Play">
-      <svg id="icon-play" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-      <svg id="icon-pause" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" stroke="none" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-    </button>
-    <button class="icon-btn" id="btn-next" aria-label="Next">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
-    </button>
-    <button class="speed-btn" id="speed-btn" aria-label="Speed">1.0x</button>
-
-    <!-- Consolidated toolbar: the three tool buttons moved here
-         from the old bottom bar + language-specific chips -->
-    <div class="text-toggles" id="text-toggles">
-      <button class="toggle-chip tool-chip" id="btn-translation" type="button" aria-label="Toggle Translation" data-i18n-title="show_translation">
-        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
+  <!-- Floating corner control hub (bottom-right, above the tab bar).
+       Expands in three directions: audio capsule (left, stays
+       expanded while playing), text-layer capsule (second row) and
+       the typography button (downward, ~54px clearance). -->
+  <div class="corner-hub" id="corner-hub">
+    <div class="hub-layer" id="hub-layer">
+      <button class="hub-btn" id="btn-highlight" type="button" aria-label="Highlight Vocabulary" data-i18n-title="highlight_vocab">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
       </button>
-      <button class="toggle-chip tool-chip" id="btn-transcription" type="button" aria-label="Toggle Transcription">
-        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M7 4H4v16h3"/>
-          <path d="M17 4h3v16h-3"/>
-          <path d="M14.5 16v-4.5a2.5 2.5 0 0 0-5 0"/>
-          <path d="M14.5 13.5H11a2 2 0 0 0 0 4h3.5"/>
-        </svg>
+      <button class="hub-btn" id="btn-translation" type="button" aria-label="Toggle Translation" data-i18n-title="show_translation">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><text x="12" y="17" text-anchor="middle" font-size="11.5" fill="currentColor" stroke="none" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif">文A</text></svg>
       </button>
-
-      <button class="toggle-chip tool-chip" id="btn-highlight" type="button" aria-label="Highlight Vocabulary" data-i18n-title="highlight_vocab">
-        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
-      </button>
-      <span class="lang-toggles" id="lang-toggles"></span>
+      <span class="hub-tr-wrap" id="hub-tr-wrap"></span>
     </div>
+    <div class="hub-row">
+      <div class="hub-audio" id="hub-audio">
+        <button class="icon-btn" id="btn-prev" aria-label="Previous">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+        </button>
+        <button class="play-btn" id="btn-play" aria-label="Play">
+          <svg id="icon-play" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <svg id="icon-pause" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" stroke="none" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-next" aria-label="Next">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+        </button>
+        <button class="speed-btn" id="speed-btn" aria-label="Speed">1.0x</button>
+      </div>
+      <button class="hub-main" id="hub-main-btn" type="button" aria-label="Menu" aria-expanded="false">
+        <svg id="hub-icon-menu" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+        <svg id="hub-icon-close" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" hidden><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <button class="hub-typo-btn" id="hub-typo-btn" type="button" aria-label="Typography" data-i18n-title="typography">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><text x="9.5" y="17.5" text-anchor="middle" font-size="15" fill="currentColor" stroke="none" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif">A</text><path d="M18 7v10"/><polyline points="15 10 18 7 21 10"/></svg>
+    </button>
   </div>
 
-  <!-- READER SETTINGS PANEL (compact popover) -->
-  <div id="reader-settings-panel" hidden>
-    <div class="rsp-head">
-      <span data-i18n="reader_settings">Reader settings</span>
-      <button class="icon-btn-sm" id="rsp-close" aria-label="Close">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+  <!-- Compact typography bottom sheet (opens over the lower part of
+       the screen; typography-only — toggles & export live elsewhere) -->
+  <div id="type-sheet-backdrop" hidden></div>
+  <div class="type-sheet" id="type-sheet" hidden role="dialog" aria-modal="true">
+    <div class="ts-head">
+      <span data-i18n="typography">Typography</span>
+      <button class="icon-btn-sm" id="ts-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
-    <div id="rsp-body"></div>
+    <div id="ts-body"></div>
   </div>
 </div>
 
 <!-- ========== WORD SHEET ========== -->
 <div id="word-sheet-backdrop" hidden></div>
-<div id="word-sheet" hidden aria-hidden="true">
+<div id="word-sheet" hidden aria-hidden="true" inert>
   <div id="word-sheet-body"></div>
 </div>
 
 <!-- ========== FALLBACK MENU ========== -->
 <div id="fallback-menu-backdrop" hidden></div>
-<div id="fallback-menu" hidden aria-hidden="true">
+<div id="fallback-menu" hidden aria-hidden="true" inert>
   <div id="fallback-word" class="word-title"></div>
   <div id="fallback-hint" class="settings-item-sub"></div>
   <div class="fallback-actions">
@@ -178,7 +176,7 @@
 
 <!-- ========== MODAL ========== -->
 <div id="modal-backdrop" hidden></div>
-<div id="modal" hidden aria-hidden="true">
+<div id="modal" hidden aria-hidden="true" inert>
   <div id="modal-title"></div>
   <div id="modal-body"></div>
   <div id="modal-footer"></div>
@@ -189,6 +187,7 @@
 
 <!-- ========== MODULES (order matters) ========== -->
 <script src="js/i18n.js"></script>
+<script src="js/i18n-ext.js"></script>
 <script src="js/flags.js"></script>
 <script src="js/core.js"></script>
 <script src="js/sheetio.js"></script>

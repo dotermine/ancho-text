@@ -1,49 +1,36 @@
 /* ============================================================
-   AnchoText v4.3 — Read tab module
-   Recent list, Reader (karaoke voiceover), word sheet,
-   unknown-word action bar + New Word modal, selection popup,
-   fallback dictionary menu, reader settings popover and the
-   TXT → Excel → JSON import wizard.
+   AnchoText v5 — Read tab module
+   Direct-to-reader navigation (no list screen), Reader with the
+   floating corner control hub + compact typography bottom sheet,
+   word sheet, unknown-word action bar + New Word modal, selection
+   handling, fallback dictionary menu and the TXT → Excel → JSON
+   import wizard.
 
-   v4.3 changes:
-   - Multi-transcription JSON format: root "tr" (array of type
-     ids) + item[1] as array of transcription strings, both for
-     sentences ("s") and dictionary words ("w"). Legacy data
-     (string transcription / [sentence, translation] pairs) is
-     auto-converted via normalizeTextJSON() in core.js.
-   - Transcription modes: none / single toggle / cyclic selector
-     when several transcription types exist (kana + romaji etc.).
-   - Highlight logic: dictionary words = underline, words saved
-     for study = background highlight.
-   - Unknown-word action bar (#uwBar) + New Word modal (#uwBg).
-   - Play/pause button state is class-based (SVG .hidden works),
-     TTS errors are handled gracefully and throttled.
-   - Template .xlsx downloads ONLY from its own button.
+   v5 changes:
+   - ReadTab.open(): tapping the Read tab opens the most recently
+     read text at its saved scroll position (or the first Library
+     text, or an empty-state CTA to the Library).
+   - Reader.close() returns to the Library tab; leaving the Read
+     context hides the reader via Reader.hideView().
+   - The old full-width player bar + settings popover are replaced
+     by the corner hub (audio capsule stays expanded while playing)
+     and the typography bottom sheet.
+   - Transcription toggles render one hub button per root "tr"
+     type (あ / Rō / [ə] …) instead of a single cyclic button.
+   - The reader preserves its scroll position across re-renders,
+   and scrollPos is persisted per text.
    ============================================================ */
 
-/* ---------- Read tab: recent texts ---------- */
+/* ---------- Read tab: direct-to-reader ---------- */
 const ReadTab = {
-  async render() {
-    const texts = (await state.db.getAll("texts")).sort((a, b) => (b.lastOpened || b.createdAt) - (a.lastOpened || a.createdAt));
-    const container = $("#read-recent");
-    if (!texts.length) {
-      container.innerHTML = `<div class="empty-state">
-        <svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-        <p>${esc(t("no_texts"))}</p>
-      </div>`;
-      return;
-    }
-    container.innerHTML = texts.map(t => `
-      <div class="recent-card" data-read-id="${esc(t.id)}">
-        ${flagBadge(t.src)}
-        <div class="recent-meta">
-          <div class="recent-title">${esc(t.title)}</div>
-          <div class="recent-sub">${esc(langName(t.src))} → ${esc(langName(t.tgt))} · ${Math.round((t.progress || 0) * 100)}%</div>
-        </div>
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-2)"><polyline points="9 18 15 12 9 6"/></svg>
-      </div>
-    `).join("");
-    $$("[data-read-id]").forEach(el => el.addEventListener("click", () => Reader.open(el.dataset.readId)));
+  /* No intermediate list screen — open the reader right away. */
+  async open() {
+    if (Reader.isVisible()) return; /* already reading */
+    const texts = (await state.db.getAll("texts"))
+      .sort((a, b) => (b.lastOpened || b.createdAt || 0) - (a.lastOpened || a.createdAt || 0));
+    if (!texts.length) { Reader.showEmpty(); return; }
+    const recent = texts.find(t => t.lastOpened) || texts[0];
+    Reader.open(recent.id, { restoreScroll: true });
   }
 };
 
@@ -54,7 +41,7 @@ const Reader = {
   text: null, sentences: [], wordMap: new Map(), tr: [],
   activeIndex: -1, playing: false, rate: 1, _ttsPromptTs: 0,
 
-  async open(textId) {
+  async open(textId, { restoreScroll = true } = {}) {
     const text = await state.db.get("texts", textId);
     if (!text) { toast("Text not found"); return; }
     text.lastOpened = Date.now();
@@ -81,25 +68,126 @@ const Reader = {
     const view = $("#reader-view");
     view.classList.remove("hidden");
     view.setAttribute("aria-hidden", "false");
+    try { view.inert = false; } catch { /* older browsers */ }
     requestAnimationFrame(() => view.classList.add("open"));
+
+    /* Corner hub: reset the menu, keep the audio capsule only if
+       playback is somehow active. */
+    $("#corner-hub")?.classList.remove("hidden");
+    TypeSheet.close();
+    this.hubClose();
+
+    /* Continue reading at the saved scroll position */
+    const content = $("#reader-content");
+    if (content) content.onscroll = () => this._scheduleScrollSave();
+    if (restoreScroll && Number.isFinite(text.scrollPos)) {
+      const target = text.scrollPos || 0;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const el = $("#reader-content");
+        if (el) el.scrollTop = target;
+      }));
+    }
 
     this.updateProgress();
     this.updatePlayIcon();
     this.updateSpeedBtn();
   },
 
-  /* Closing the reader returns to the Read tab (not Library). */
+  /* Closing the reader returns to the Library tab. */
   close() {
+    this._saveScroll();
+    this.hideView();
+    Nav.switch("library");
+  },
+
+  /* Hide the reader overlay without navigating away — used when a
+     different tab is selected while reading. */
+  hideView() {
+    if (!this.isVisible()) return;
+    this._saveScroll();
     Speech.cancel();
     this.playing = false;
     this.updatePlayIcon();
     UnknownBar.hide();
     if (window.TextSelection) TextSelection.hide();
-    $("#reader-settings-panel").hidden = true;
+    TypeSheet.close();
+    this.hubClose();
     const view = $("#reader-view");
+    /* Blur any focused descendant before hiding so the browser
+       never warns about aria-hidden retaining focus; then mark
+       the container inert so descendants leave the a11y tree. */
+    if (view.contains(document.activeElement) && document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
     view.classList.remove("open");
-    setTimeout(() => { view.classList.add("hidden"); view.setAttribute("aria-hidden", "true"); }, 280);
-    Nav.switch("read");
+    setTimeout(() => {
+      view.classList.add("hidden");
+      view.setAttribute("aria-hidden", "true");
+      try { view.inert = true; } catch { /* older browsers */ }
+    }, 280);
+  },
+
+  isVisible() {
+    const v = $("#reader-view");
+    return !!(v && !v.classList.contains("hidden"));
+  },
+
+  /* No texts yet: empty-state placeholder with a CTA to Library. */
+  showEmpty() {
+    this.text = null;
+    this.sentences = [];
+    this.wordMap = new Map();
+    this.tr = [];
+    this.activeIndex = -1;
+    $("#reader-title").textContent = t("read");
+    $("#corner-hub")?.classList.add("hidden");
+    TypeSheet.close();
+    const view = $("#reader-view");
+    view.classList.remove("hidden");
+    view.setAttribute("aria-hidden", "false");
+    try { view.inert = false; } catch { /* older browsers */ }
+    requestAnimationFrame(() => view.classList.add("open"));
+    $("#reader-content").innerHTML = `
+      <div class="empty-state reader-empty">
+        <svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+        <p>${esc(t("no_texts"))}</p>
+        <button class="btn btn-primary" id="empty-goto-library" type="button">${esc(t("go_to_library"))}</button>
+      </div>`;
+    $("#empty-goto-library")?.addEventListener("click", () => Reader.close());
+  },
+
+  /* ---------- Saved scroll position ---------- */
+  _scheduleScrollSave() {
+    clearTimeout(this._scrollTimer);
+    this._scrollTimer = setTimeout(() => this._saveScroll(), 350);
+  },
+  _saveScroll() {
+    if (!this.text) return;
+    const el = $("#reader-content");
+    const top = el ? Math.round(el.scrollTop) : 0;
+    if (top === (this.text.scrollPos || 0)) return;
+    this.text.scrollPos = top;
+    state.db.put("texts", this.text);
+  },
+
+  /* ---------- Corner hub menu state ---------- */
+  hubToggle() {
+    const hub = $("#corner-hub");
+    if (!hub) return;
+    const open = hub.classList.toggle("open");
+    const main = $("#hub-main-btn");
+    if (main) main.setAttribute("aria-expanded", open ? "true" : "false");
+    $("#hub-icon-menu")?.toggleAttribute("hidden", open);
+    $("#hub-icon-close")?.toggleAttribute("hidden", !open);
+  },
+  hubClose() {
+    const hub = $("#corner-hub");
+    if (!hub) return;
+    hub.classList.remove("open");
+    const main = $("#hub-main-btn");
+    if (main) main.setAttribute("aria-expanded", "false");
+    $("#hub-icon-menu")?.removeAttribute("hidden");
+    $("#hub-icon-close")?.setAttribute("hidden", "");
   },
 
   /* ============================================================
@@ -128,6 +216,9 @@ const Reader = {
   render() {
     const container = $("#reader-content");
     if (!this.text) return;
+    /* Keep the current scroll position across re-renders (typography
+       changes, toggles…) so the reading position never jumps. */
+    const prevTop = container ? container.scrollTop : 0;
     const lang = this.text.src;
     /* Words saved for study (SRS cards) → background highlight;
        words present in the JSON dictionary → underline. */
@@ -164,6 +255,7 @@ const Reader = {
     }).join("");
 
     container.innerHTML = html;
+    if (container && prevTop) container.scrollTop = prevTop;
     container.classList.toggle("highlight-active", !!state.settings.highlightVocabulary);
 
     let downX = 0, downY = 0, downTime = 0;
@@ -198,6 +290,9 @@ const Reader = {
       el.addEventListener("click", (e) => {
         if (Date.now() - (window._sheetClosedAt || 0) < 350) return;
         if (e.target.closest(".word")) return;
+        /* Tapping the text collapses the corner hub menu (the audio
+           capsule stays visible while playback is running). */
+        this.hubClose();
         if (window.getSelection()?.toString().trim()) return;
         this.jumpTo(parseInt(el.dataset.idx, 10));
       });
@@ -218,8 +313,9 @@ const Reader = {
   },
 
   /* ============================================================
-     Toolbar — #btn-translation / #btn-transcription / #btn-highlight
-     live inside .text-toggles (player bar).
+     Corner hub toolbar — #btn-highlight / #btn-translation live
+     statically in the layer capsule; transcription buttons are
+     rendered dynamically (one per root "tr" type: [ə], あ, Rō …).
      ============================================================ */
   renderToolbar() {
     const s = state.settings;
@@ -229,23 +325,24 @@ const Reader = {
     if (btnH) { btnH.classList.toggle("active", s.highlightVocabulary); btnH.title = t("highlight_vocab"); }
     $("#reader-content")?.classList.toggle("highlight-active", s.highlightVocabulary);
 
-    /* Transcription button: hidden when this text has no
-       transcription types at all (data.tr.length === 0). */
-    const btnTr = $("#btn-transcription");
-    if (btnTr) {
+    const wrap = $("#hub-tr-wrap");
+    if (wrap) {
       const n = this.tr.length;
-      if (n === 0) { btnTr.hidden = true; }
-      else {
-        btnTr.hidden = false;
+      if (!n) {
+        wrap.innerHTML = ""; /* no transcription types in this text */
+      } else {
         const active = this.trActiveIdx();
-        btnTr.classList.toggle("active", active.length > 0);
-        btnTr.title = this.trModeLabel();
+        wrap.innerHTML = this.tr.map((ty, i) => {
+          const label = trTypeLabel(ty);
+          const on = active.includes(i);
+          /* Standard languages have a single [ə] button; multi-type
+             texts (e.g. Japanese) get one button per type (あ, Rō). */
+          const id = (i === 0 && n === 1) ? "btn-transcription" : `btn-tr-${i}`;
+          const pressed = on ? "true" : "false";
+          return `<button class="hub-btn tr-toggle ${on ? "active" : ""}" id="${id}" data-tr-idx="${i}" type="button" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${pressed}">${trTypeIcon(ty)}</button>`;
+        }).join("");
       }
     }
-
-    /* Language-specific chips (v4.2 kana chip) are superseded by tr modes */
-    const wrap = $("#lang-toggles");
-    if (wrap) wrap.innerHTML = "";
   },
 
   async toggleTranslation() {
@@ -253,24 +350,12 @@ const Reader = {
     this.render(); this.renderToolbar();
   },
 
-  /* 1 type → plain On/Off. >1 types → cyclic selector:
-     both → first → second → … → off → both. */
-  async toggleTranscription() {
+  /* Toggle a single transcription type (hub button per tr index). */
+  async toggleTrIdx(i) {
     const n = this.tr.length;
-    if (!n) return;
-    const active = this.trActiveIdx();
-    let next;
-    if (n === 1) {
-      next = active.includes(0) ? [] : [0];
-    } else {
-      const all = this.tr.map((_, i) => i);
-      if (!active.length) next = all;
-      else if (active.length === all.length) next = [0];
-      else if (active.length === 1) {
-        const i = active[0];
-        next = i < n - 1 ? [i + 1] : [];
-      } else next = all;
-    }
+    if (!n || !Number.isInteger(i) || i < 0 || i >= n) return;
+    const cur = this.trActiveIdx();
+    const next = cur.includes(i) ? cur.filter(x => x !== i) : [...cur, i];
     await Settings.save("trActive", next);
     this.render(); this.renderToolbar();
   },
@@ -393,12 +478,17 @@ const Reader = {
 
   updatePlayIcon() {
     const play = $("#icon-play"), pause = $("#icon-pause"), btn = $("#btn-play");
-    if (play) play.classList.toggle("hidden", this.playing);
-    if (pause) pause.classList.toggle("hidden", !this.playing);
+    /* SVG elements have no `hidden` IDL property — toggle the
+       attribute so the [hidden] CSS rule applies. */
+    if (play) play.toggleAttribute("hidden", this.playing);
+    if (pause) pause.toggleAttribute("hidden", !this.playing);
     if (btn) {
       btn.setAttribute("aria-label", this.playing ? "Pause" : "Play");
       btn.setAttribute("aria-pressed", this.playing ? "true" : "false");
     }
+    /* The audio capsule stays expanded while playing, even when
+       the hub menu itself is dismissed. */
+    $("#corner-hub")?.classList.toggle("playing", this.playing);
   },
 
   updateSpeedBtn() { const btn = $("#speed-btn"); if (btn) btn.textContent = this.rate.toFixed(1) + "x"; },
@@ -419,12 +509,21 @@ const Reader = {
   /* Download the current text in the app's native JSON format. */
   exportJson() {
     if (!this.text) return;
-    const norm = normalizeTextJSON(this.text);
-    const data = { title: this.text.title, src: this.text.src, tgt: this.text.tgt, tr: norm.tr, s: norm.s, w: norm.w };
-    const safe = String(this.text.title || "text").replace(/[^\w\-]+/g, "_").slice(0, 40) || "text";
-    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), safe + ".json");
+    Library.exportTextJson(this.text);
   }
 };
+
+/* ---------- Transcription-type hub icon glyphs ----------
+   [ə] for standard languages, あ for kana, Rō for romaji… — text
+   glyphs inside inline SVG, colored via currentColor. */
+function trTypeIcon(ty) {
+  const k = String(ty || "").trim().toLowerCase();
+  let glyph = "[ə]", size = 9.5;
+  if (k === "kana") { glyph = "あ"; size = 14; }
+  else if (k === "romaji" || k === "romaja") { glyph = "Rō"; size = 11; }
+  else if (k === "pinyin") { glyph = "pīn"; size = 10; }
+  return `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><text x="12" y="16.5" text-anchor="middle" font-size="${size}" fill="currentColor" stroke="none" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif">${glyph}</text></svg>`;
+}
 
 /* ============================================================
    SELECTION POPUP
@@ -475,7 +574,8 @@ const TextSelection = {
       transcription: Reader.activeTrStrings(entry?.transcriptions).join(" / "),
       translation: entry?.translation || "",
       example: "", exampleTranslation: "",
-      interval: 1, easeFactor: 2.5, repetitions: 0, nextReview: Date.now()
+      interval: 1, easeFactor: 2.5, repetitions: 0, nextReview: Date.now(),
+      createdAt: Date.now(), addedVia: "reader"
     };
     for (let i = 0; i < Reader.sentences.length; i++) {
       if (Reader.sentences[i].src.toLowerCase().includes(key)) { card.example = Reader.sentences[i].src; card.exampleTranslation = Reader.sentences[i].tgt; break; }
@@ -607,7 +707,8 @@ const WordSheet = {
           transcription: trs.join(" / "), translation,
           example: sentenceIdx != null ? Reader.sentences[sentenceIdx]?.src || "" : "",
           exampleTranslation: sentenceIdx != null ? Reader.sentences[sentenceIdx]?.tgt || "" : "",
-          interval: 1, easeFactor: 2.5, repetitions: 0, nextReview: Date.now()
+          interval: 1, easeFactor: 2.5, repetitions: 0, nextReview: Date.now(),
+          createdAt: Date.now(), addedVia: "reader"
         };
         await state.db.put("cards", card); state.cards.push(card);
         await Backup.snapshot("add-card", { force: true });
@@ -618,11 +719,20 @@ const WordSheet = {
     $("#word-sheet-backdrop").hidden = false;
     $("#word-sheet").hidden = false;
     $("#word-sheet").setAttribute("aria-hidden", "false");
+    try { $("#word-sheet").inert = false; } catch { /* older browsers */ }
   },
   close() {
+    const sheet = $("#word-sheet");
+    /* Blur the active descendant before hiding so aria-hidden
+       never traps focus; restore focus to the reader afterwards. */
+    if (sheet && sheet.contains(document.activeElement) && document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
     $("#word-sheet-backdrop").hidden = true;
-    $("#word-sheet").hidden = true;
-    $("#word-sheet").setAttribute("aria-hidden", "true");
+    sheet.hidden = true;
+    sheet.setAttribute("aria-hidden", "true");
+    try { sheet.inert = true; } catch { /* older browsers */ }
+    window._sheetClosedAt = Date.now();
   }
 };
 
@@ -728,14 +838,21 @@ const UnknownBar = {
     bd.hidden = false;
     bar.hidden = false;
     bar.setAttribute("aria-hidden", "false");
+    try { bar.inert = false; } catch { /* older browsers */ }
   },
 
   hide() {
     const bar = document.getElementById("uwBar");
     const bd = document.getElementById("uw-backdrop");
-    if (bar && bar.contains(document.activeElement)) document.activeElement.blur();
+    if (bar && bar.contains(document.activeElement) && document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
     if (bd) bd.hidden = true;
-    if (bar) { bar.hidden = true; bar.setAttribute("aria-hidden", "true"); }
+    if (bar) {
+      bar.hidden = true;
+      bar.setAttribute("aria-hidden", "true");
+      try { bar.inert = true; } catch { /* older browsers */ }
+    }
     this._visible = false;
   },
 
@@ -825,15 +942,22 @@ const NewWord = {
     bd.hidden = false;
     modal.hidden = false;
     modal.setAttribute("aria-hidden", "false");
+    try { modal.inert = false; } catch { /* older browsers */ }
     setTimeout(() => $("#nwTr")?.focus?.(), 50);
   },
 
   close() {
     const bd = document.getElementById("uw-bg-backdrop");
     const modal = document.getElementById("uwBg");
-    if (modal && modal.contains(document.activeElement)) document.activeElement.blur();
+    if (modal && modal.contains(document.activeElement) && document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
     if (bd) bd.hidden = true;
-    if (modal) { modal.hidden = true; modal.setAttribute("aria-hidden", "true"); }
+    if (modal) {
+      modal.hidden = true;
+      modal.setAttribute("aria-hidden", "true");
+      try { modal.inert = true; } catch { /* older browsers */ }
+    }
   },
 
   async save() {
@@ -851,7 +975,8 @@ const NewWord = {
     const card = {
       id: uid(), textId: Reader.text.id, src: Reader.text.src, tgt: Reader.text.tgt,
       word, transcription, translation, example, exampleTranslation,
-      interval: 1, easeFactor: 2.5, repetitions: 0, nextReview: Date.now()
+      interval: 1, easeFactor: 2.5, repetitions: 0, nextReview: Date.now(),
+      createdAt: Date.now(), addedVia: "reader"
     };
     await state.db.put("cards", card);
     state.cards.push(card);
@@ -862,117 +987,113 @@ const NewWord = {
   }
 };
 
-if (window.UI && typeof UI.closeModal === "function") {
-  const _origCloseModal = UI.closeModal.bind(UI);
-  UI.closeModal = function () {
-    const m = document.getElementById("modal");
-    if (m && m.contains(document.activeElement)) document.activeElement.blur();
-    _origCloseModal();
-  };
-}
+/* The base UI.closeModal (core.js) already blurs the active
+   descendant, toggles aria-hidden + inert, restores focus to the
+   trigger and hides #modal-backdrop. No extra wrapper needed. */
 
 /* ============================================================
-   READER SETTINGS POPOVER
+   TYPOGRAPHY BOTTOM SHEET (#type-sheet)
+   Compact sheet over the lower part of the reading area.
+   Contains ONLY typography controls: font family + alignment in
+   one row, then a 2×2 grid of icon sliders (original size,
+   translation size, line height, paragraph spacing) with live
+   numeric readouts. Translation / transcription / highlight
+   toggles live in the corner hub; JSON export lives in Library.
    ============================================================ */
-const ReaderSettings = {
+const TypeSheet = {
+  FONTS: [
+    { value: "serif", label: "Georgia", family: "Georgia, 'Times New Roman', serif" },
+    { value: "sans", label: "Sans-Serif", family: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" },
+    { value: "mono", label: "Monospace", family: "'SF Mono', Menlo, Consolas, monospace" }
+  ],
+
   open() {
-    const panel = $("#reader-settings-panel");
-    panel.hidden = false;
+    if (!Reader.text) return;
     this.render();
+    Reader.hubClose();
+    $("#type-sheet-backdrop").hidden = false;
+    const sheet = $("#type-sheet");
+    sheet.hidden = false;
+    sheet.setAttribute("aria-hidden", "false");
+    requestAnimationFrame(() => sheet.classList.add("in"));
   },
-  close() { $("#reader-settings-panel").hidden = true; },
+
+  close() {
+    const sheet = $("#type-sheet");
+    const backdrop = $("#type-sheet-backdrop");
+    if (!sheet || sheet.hidden) return;
+    sheet.classList.remove("in");
+    if (backdrop) backdrop.hidden = true;
+    setTimeout(() => { sheet.hidden = true; sheet.setAttribute("aria-hidden", "true"); }, 220);
+  },
 
   render() {
-    const body = $("#rsp-body");
     const s = state.settings;
-    const trTypes = Reader.tr || [];
-    const active = Reader.trActiveIdx();
-
-    let trControl = "";
-    if (trTypes.length === 1) {
-      trControl = `
-        <div class="rsp-toggle">
-          <span>${esc(trTypeLabel(trTypes[0]))}</span>
-          <label class="switch"><input type="checkbox" id="rsp-show-transcription" ${active.length ? "checked" : ""} /><span class="switch-track"></span></label>
-        </div>`;
-    } else if (trTypes.length > 1) {
-      const chips = trTypes.map((ty, i) =>
-        `<button class="toggle-chip rsp-tr-chip ${active.includes(i) ? "active" : ""}" data-tr-idx="${i}" type="button">${esc(trTypeLabel(ty))}</button>`
-      ).join("");
-      trControl = `
-        <div class="rsp-toggle rsp-tr-toggle">
-          <span>${esc(t("transcription"))}</span>
-          <div class="rsp-tr-chips">
-            ${chips}
-            <button class="toggle-chip rsp-tr-chip ${active.length ? "" : "active"}" data-tr-idx="off" type="button">${esc(t("off"))}</button>
-          </div>
-        </div>`;
-    }
-
-    body.innerHTML = `
-      <div class="field" style="margin-bottom:10px;">
-        <label>${esc(t("original_text_size") || t("font_size"))}: <span id="rsp-fs-val">${s.fontSize}px</span></label>
-        <input type="range" min="14" max="32" step="1" value="${s.fontSize}" id="rsp-font-size" />
-      </div>
-      <div class="field" style="margin-bottom:10px;">
-        <label>${esc(t("transcription_size") || "Transcription size")}: <span id="rsp-tfs-val">${s.transcriptionFontSize || 14}px</span></label>
-        <input type="range" min="10" max="26" step="1" value="${s.transcriptionFontSize || 14}" id="rsp-tr-font-size" />
-      </div>
-      <div class="field" style="margin-bottom:10px;">
-        <label>${esc(t("translation_size") || "Translation size")}: <span id="rsp-tls-val">${s.translationFontSize || 15}px</span></label>
-        <input type="range" min="10" max="26" step="1" value="${s.translationFontSize || 15}" id="rsp-tl-font-size" />
-      </div>
-      <div class="field" style="margin-bottom:10px;">
-        <label>${esc(t("line_spacing"))}: <span id="rsp-lh-val">${s.lineHeight}</span></label>
-        <input type="range" min="1.2" max="2.4" step="0.1" value="${s.lineHeight}" id="rsp-line-height" />
-      </div>
-      <div class="field" style="margin-bottom:10px;">
-        <label>${esc(t("para_spacing"))}: <span id="rsp-ps-val">${s.paraSpacing}px</span></label>
-        <input type="range" min="8" max="48" step="2" value="${s.paraSpacing}" id="rsp-para-spacing" />
-      </div>
-      <div class="field" style="margin-bottom:10px;">
-        <label>${esc(t("font_family"))}</label>
-        <select id="rsp-font-family">
-          <option value="sans" ${s.fontFamily === "sans" ? "selected" : ""}>System Sans</option>
-          <option value="serif" ${s.fontFamily === "serif" ? "selected" : ""}>Serif</option>
-          <option value="mono" ${s.fontFamily === "mono" ? "selected" : ""}>Monospace</option>
-        </select>
-      </div>
-      <div class="field" style="margin-bottom:10px;">
-        <label>${esc(t("text_align"))}</label>
-        <div class="align-buttons">
-          <button class="align-btn ${s.textAlign === "left" ? "selected" : ""}" data-ralign="left" type="button" title="${esc(t("left"))}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="17" y1="18" x2="3" y2="18"/></svg></button>
-          <button class="align-btn ${s.textAlign === "justify" ? "selected" : ""}" data-ralign="justify" type="button" title="${esc(t("justify"))}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="3" y2="18"/></svg></button>
-          <button class="align-btn ${s.textAlign === "center" ? "selected" : ""}" data-ralign="center" type="button" title="${esc(t("center"))}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="10" x2="6" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="18" y1="18" x2="6" y2="18"/></svg></button>
+    /* Font options render each name in its own typeface */
+    const fontOptions = this.FONTS.map(f => ({
+      value: f.value, label: f.label, bare: true,
+      html: `<span class="cs-font" style="font-family:${esc(f.family)}">${esc(f.label)}</span>`
+    }));
+    const ic = {
+      size: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><text x="12" y="16.5" text-anchor="middle" font-size="12" fill="currentColor" stroke="none" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif">Aa</text></svg>',
+      trans: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><text x="12" y="16.5" text-anchor="middle" font-size="10" fill="currentColor" stroke="none" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif">\u6587A</text></svg>',
+      line: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>',
+      para: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><text x="12" y="17" text-anchor="middle" font-size="13" fill="currentColor" stroke="none" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif">\u00b6</text></svg>'
+    };
+    $("#ts-body").innerHTML = `
+      <div class="ts-row">
+        <div class="ts-font">${CustomDropdown.html("ts-font-select", fontOptions, s.fontFamily)}</div>
+        <div class="ts-align">
+          <button class="align-btn ${s.textAlign === "left" ? "selected" : ""}" data-talign="left" type="button" title="${esc(t("left"))}" aria-label="${esc(t("left"))}">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="17" y1="18" x2="3" y2="18"/></svg>
+          </button>
+          <button class="align-btn ${s.textAlign === "justify" ? "selected" : ""}" data-talign="justify" type="button" title="${esc(t("justify"))}" aria-label="${esc(t("justify"))}">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="3" y2="18"/></svg>
+          </button>
+          <button class="align-btn ${s.textAlign === "center" ? "selected" : ""}" data-talign="center" type="button" title="${esc(t("center"))}" aria-label="${esc(t("center"))}">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="10" x2="6" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="18" y1="18" x2="6" y2="18"/></svg>
+          </button>
         </div>
       </div>
-      <div class="rsp-toggles">
-        <div class="rsp-toggle">
-          <span>${esc(t("show_translation"))}</span>
-          <label class="switch"><input type="checkbox" id="rsp-show-translation" ${s.showTranslation ? "checked" : ""} /><span class="switch-track"></span></label>
+      <div class="ts-grid">
+        <div class="ts-cell" title="${esc(t("original_text_size"))}">
+          <span class="ts-ic">${ic.size}</span>
+          <input type="range" min="14" max="32" step="1" value="${s.fontSize}" id="rsp-font-size" aria-label="${esc(t("original_text_size"))}" />
+          <span class="ts-val" id="rsp-fs-val">${s.fontSize}px</span>
         </div>
-        ${trControl}
-        <div class="rsp-toggle">
-          <span>${esc(t("highlight_vocab"))}</span>
-          <label class="switch"><input type="checkbox" id="rsp-highlight" ${s.highlightVocabulary ? "checked" : ""} /><span class="switch-track"></span></label>
+        <div class="ts-cell" title="${esc(t("translation_size"))}">
+          <span class="ts-ic">${ic.trans}</span>
+          <input type="range" min="10" max="26" step="1" value="${s.translationFontSize || 15}" id="rsp-tl-font-size" aria-label="${esc(t("translation_size"))}" />
+          <span class="ts-val" id="rsp-tls-val">${s.translationFontSize || 15}px</span>
         </div>
-      </div>
-      <button class="btn btn-secondary rsp-export" id="rsp-export-json" type="button">${esc(t("export_text_json"))}</button>
-    `;
+        <div class="ts-cell" title="${esc(t("line_spacing"))}">
+          <span class="ts-ic">${ic.line}</span>
+          <input type="range" min="1.2" max="2.4" step="0.1" value="${s.lineHeight}" id="rsp-line-height" aria-label="${esc(t("line_spacing"))}" />
+          <span class="ts-val" id="rsp-lh-val">${s.lineHeight}</span>
+        </div>
+        <div class="ts-cell" title="${esc(t("para_spacing"))}">
+          <span class="ts-ic">${ic.para}</span>
+          <input type="range" min="8" max="48" step="2" value="${s.paraSpacing}" id="rsp-para-spacing" aria-label="${esc(t("para_spacing"))}" />
+          <span class="ts-val" id="rsp-ps-val">${s.paraSpacing}px</span>
+        </div>
+      </div>`;
     this.bind();
   },
 
   bind() {
-    const refresh = () => { if (Reader.text) { Reader.render(); Reader.renderToolbar(); } };
+    const refresh = () => { if (Reader.text) Reader.render(); };
+    CustomDropdown.bind("ts-font-select", async (v) => { await Settings.save("fontFamily", v); refresh(); });
+    $$("[data-talign]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        await Settings.save("textAlign", btn.dataset.talign);
+        $$("[data-talign]").forEach(b => b.classList.toggle("selected", b === btn));
+        refresh();
+      });
+    });
     $("#rsp-font-size")?.addEventListener("input", async (e) => {
       const v = parseInt(e.target.value, 10);
       $("#rsp-fs-val").textContent = v + "px";
       await Settings.save("fontSize", v); refresh();
-    });
-    $("#rsp-tr-font-size")?.addEventListener("input", async (e) => {
-      const v = parseInt(e.target.value, 10);
-      $("#rsp-tfs-val").textContent = v + "px";
-      await Settings.save("transcriptionFontSize", v); refresh();
     });
     $("#rsp-tl-font-size")?.addEventListener("input", async (e) => {
       const v = parseInt(e.target.value, 10);
@@ -989,43 +1110,8 @@ const ReaderSettings = {
       $("#rsp-ps-val").textContent = v + "px";
       await Settings.save("paraSpacing", v); refresh();
     });
-    $("#rsp-font-family")?.addEventListener("change", async (e) => { await Settings.save("fontFamily", e.target.value); refresh(); });
-    $$("[data-ralign]").forEach(btn => {
-      btn.addEventListener("click", async () => {
-        await Settings.save("textAlign", btn.dataset.ralign);
-        $$("[data-ralign]").forEach(b => b.classList.toggle("selected", b === btn));
-        refresh();
-      });
-    });
-    $("#rsp-show-translation")?.addEventListener("change", async (e) => { await Settings.save("showTranslation", e.target.checked); refresh(); });
-    $("#rsp-show-transcription")?.addEventListener("change", async (e) => {
-      const cur = Reader.trActiveIdx();
-      const next = e.target.checked ? [...new Set([...cur, 0])] : cur.filter(i => i !== 0);
-      await Settings.save("trActive", next); refresh();
-    });
-    $$(".rsp-tr-chip", $("#rsp-body")).forEach(chip => {
-      chip.addEventListener("click", async () => {
-        const v = chip.dataset.trIdx;
-        let next;
-        if (v === "off") next = [];
-        else {
-          const i = parseInt(v, 10);
-          const cur = Reader.trActiveIdx();
-          next = cur.includes(i) ? cur.filter(x => x !== i) : [...cur, i];
-        }
-        await Settings.save("trActive", next);
-        $$(".rsp-tr-chip", $("#rsp-body")).forEach(c => {
-          if (c.dataset.trIdx === "off") c.classList.toggle("active", next.length === 0);
-          else c.classList.toggle("active", next.includes(parseInt(c.dataset.trIdx, 10)));
-        });
-        refresh();
-      });
-    });
-    $("#rsp-highlight")?.addEventListener("change", async (e) => { await Settings.save("highlightVocabulary", e.target.checked); refresh(); });
-    $("#rsp-export-json")?.addEventListener("click", () => Reader.exportJson());
   }
 };
-
 
 /* ============================================================
    IMPORT WIZARD (#fab-add)

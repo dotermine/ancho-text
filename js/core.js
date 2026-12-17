@@ -32,6 +32,62 @@ const TEXT_LANG_SET = new Set(TEXT_LANGUAGES.map(l => l[0]));
 const UI_LANGS = ["en", "zh", "hi", "es", "ar", "fr", "ja", "de", "ru"];
 const UI_LANG_NAMES = { en: "English", zh: "中文", hi: "हिन्दी", es: "Español", ar: "العربية", fr: "Français", ja: "日本語", de: "Deutsch", ru: "Русский" };
 
+/* ============================================================
+   Unified Language Registry — single source of truth.
+   Every language picker (Interface, Native, Study, Library,
+   Read, Quiz, Import Wizard) reads from LANGUAGES so the code,
+   English name, native name and flag badge stay in sync.
+   Entries for UI-only languages (without a content-language
+   row in TEXT_LANGUAGES) are merged in below.
+   ============================================================ */
+const LANG_NATIVE_NAMES = {
+  az: "Azərbaycanca", sq: "Shqip", en: "English", ar: "العربية", hy: "Հայերեն", as: "অসমীয়া",
+  be: "Беларуская", bn: "বাংলা", my: "မြန်မာ", bg: "Български", bs: "Bosanski", bho: "भोजपुरी",
+  hu: "Magyar", vi: "Tiếng Việt", el: "Ελληνικά", ka: "ქართული", gu: "ગુજરાતી", da: "Dansk",
+  dv: "ދިވެހި", id: "Bahasa Indonesia", es: "Español", it: "Italiano", kn: "ಕನ್ನಡ", ca: "Català",
+  ky: "Кыргызча", zh: "中文", ko: "한국어", km: "ខ្មែរ", lo: "ລາວ", lv: "Latviešu",
+  lt: "Lietuvių", mk: "Македонски", mg: "Malagasy", ml: "മലയാളം", mr: "मराठी", mn: "Монгол",
+  de: "Deutsch", ne: "नेपाली", nl: "Nederlands", nb: "Norsk", or: "ଓଡ଼ିଆ", fa: "فارسی",
+  pl: "Polski", pt: "Português", ps: "پښتو", ro: "Română", ru: "Русский", sh: "Srpskohrvatski",
+  si: "සිංහල", sk: "Slovenčina", sl: "Slovenščina", sw: "Kiswahili", tg: "Тоҷикӣ", th: "ไทย",
+  ta: "தமிழ்", te: "తెలుగు", tr: "Türkçe", uz: "Oʻzbekcha", uk: "Українська", ur: "اردو",
+  fi: "Suomi", fr: "Français", ha: "Hausa", hi: "हिन्दी", hr: "Hrvatski", cs: "Čeština",
+  sv: "Svenska", et: "Eesti", ja: "日本語"
+};
+
+/* One entry per supported language (UI + content). Built from
+   TEXT_LANGUAGES, then UI_LANGS is merged in so interface-only
+   codes are still selectable. */
+const LANGUAGES = (function buildLangRegistry() {
+  const map = new Map();
+  for (const [code, enName] of TEXT_LANGUAGES) {
+    map.set(code, { code, en: enName, native: LANG_NATIVE_NAMES[code] || enName });
+  }
+  for (const code of UI_LANGS) {
+    if (!map.has(code)) {
+      const enName = UI_LANG_NAMES[code] || code;
+      map.set(code, { code, en: enName, native: LANG_NATIVE_NAMES[code] || enName });
+    } else {
+      const row = map.get(code);
+      row.native = row.native || LANG_NATIVE_NAMES[code] || row.en;
+    }
+  }
+  return [...map.values()].sort((a, b) =>
+    a.en.localeCompare(b.en, "en", { sensitivity: "base" }));
+})();
+
+/* Look up a single registry entry by code. */
+function langEntry(code) {
+  const c = String(code || "").split("-")[0].toLowerCase();
+  return LANGUAGES.find(l => l.code === c) || null;
+}
+
+/* Inline flag + localized name, used by every language picker,
+   tag and list item so flags appear consistently everywhere. */
+function langFlagBadge(code, extra = "") {
+  return flagBadge(code, extra);
+}
+
 /* ---------- Dictionary apps (native URI deep links) ----------
    These launch the installed dictionary / translator apps
    directly instead of opening a website. */
@@ -121,6 +177,8 @@ const state = {
     theme: "amoled",
     accent: "#3B82F6",
     fontSize: 21,
+    transcriptionFontSize: 14,
+    translationFontSize: 15,
     fontFamily: "serif",
     lineHeight: 1.7,
     paraSpacing: 22,
@@ -140,6 +198,14 @@ const state = {
     quizCardSel: { all: true, ids: [] },
     /* Training modes: ['flashcards','typed'] */
     quizModes: ["flashcards"],
+    /* Quiz evaluation mode: 'srs' (4-button Anki rating) | 'loop' (2-button loop) */
+    quizEval: "srs",
+    /* Quiz display order: 'added' | 'alpha' | 'random' */
+    quizOrder: "added",
+    /* Direction for the display order: 'asc' | 'desc' */
+    quizOrderDir: "asc",
+    /* Quiz study material: 'all' or a specific text id */
+    quizMaterial: "all",
     /* Per-language study config */
     studyLangs: [],
     /* Legacy global dict settings kept for backward-compatible resolution */
@@ -162,21 +228,25 @@ const esc = (str) => String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<"
 function langName(code) {
   if (!code) return "Unknown";
   const c = String(code).split("-")[0].toLowerCase();
+  const entry = langEntry(c);
+  /* Prefer the localized DisplayNames; fall back to the registry's
+     English name, then the raw code. */
   try {
     const dn = new Intl.DisplayNames([state?.settings?.uiLang || "en"], { type: "language" });
     const name = dn.of(c);
     if (name && name.toLowerCase() !== c) return name;
   } catch { /* fall through */ }
-  const entry = TEXT_LANGUAGES.find(l => l[0] === c);
-  return entry ? entry[1] : code.toUpperCase();
+  if (entry) return entry.en;
+  return code.toUpperCase();
 }
 
 /* Language list sorted alphabetically by the LOCALIZED display
    name — used by every language picker in the app (import wizard,
-   settings), so lists stay alphabetical in any UI language. */
+   settings, study-language editor), so lists stay alphabetical in
+   any UI language. Now backed by the unified LANGUAGES registry. */
 function sortedTextLanguages() {
-  return TEXT_LANGUAGES
-    .map(([code, name]) => ({ code, name, label: langName(code) }))
+  return LANGUAGES
+    .map(l => ({ code: l.code, name: l.en, label: langName(l.code), native: l.native, flag: l.code }))
     .sort((a, b) => a.label.localeCompare(b.label, state?.settings?.uiLang || "en", { sensitivity: "base" }));
 }
 
@@ -256,6 +326,36 @@ function normalizeTextJSON(data) {
 }
 
 const fmtDate = (ts) => ts ? new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+
+/* ---------- Text ↔ card helpers ---------- */
+
+/* Approximate creation timestamp encoded in a uid() — uid() starts
+   with Date.now().toString(36), so the leading 8 base-36 digits are
+   the ms timestamp. Used as a fallback for legacy cards that were
+   saved before cards carried an explicit createdAt. */
+function uidTs(id) {
+  const ts = parseInt(String(id || "").slice(0, 8), 36);
+  return Number.isFinite(ts) && ts > 1e12 ? ts : 0;
+}
+
+function cardTs(card) { return card.createdAt || uidTs(card.id) || 0; }
+
+/* Does this dictionary word belong to the given text? */
+function wordInText(text, word) {
+  const k = String(word || "").toLowerCase();
+  if (!k) return false;
+  return (text.w || []).some(item => String(item?.[0] || "").toLowerCase() === k);
+}
+
+/* Every study card that belongs to a text: by explicit textId, or
+   (legacy cards without textId) by matching the word against the
+   text's JSON dictionary. */
+function cardsForText(text, cards) {
+  if (!text) return [];
+  return (cards || []).filter(c =>
+    (c.textId && c.textId === text.id) ||
+    (!c.textId && wordInText(text, c.word)));
+}
 
 function toast(msg, duration = 2400) {
   const el = $("#toast"); el.textContent = msg; el.hidden = false;
@@ -517,23 +617,57 @@ const Backup = {
 const Nav = {
   currentTab: "library",
   switch(tab) {
+    /* Leaving the Read context hides the reader overlay without
+       navigation (Reader.close() drives the navigation itself). */
+    if (tab !== "read" && typeof Reader !== "undefined" && Reader.isVisible()) Reader.hideView();
     $$(".screen").forEach(s => s.classList.remove("active"));
     const screen = $(`#screen-${tab}`); if (screen) screen.classList.add("active");
     $$(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === tab));
-    // FAB (+ Add text) is available on the Library and Read tabs
-    $("#fab-add").hidden = !(tab === "library" || tab === "read");
+    /* FAB (+ Add text): importing texts lives exclusively in the Library tab */
+    $("#fab-add").hidden = tab !== "library";
     this.currentTab = tab;
     if (tab === "library") Library.render();
-    if (tab === "read") ReadTab.render();
+    /* The Read tab opens the reader directly (most recent text at
+       its saved scroll position) — there is no list screen anymore. */
+    if (tab === "read") ReadTab.open();
     if (tab === "quiz") Quiz.render();
     if (tab === "settings") SettingsUI.render();
   }
 };
 
+/* ---------- Overlay focus management ----------
+   Centralised helper for every modal/sheet/reader container that
+   can grab focus. Before hiding we blur the active descendant (or
+   move focus to a safe trigger) so the browser never complains
+   about an aria-hidden element retaining focus, and we toggle the
+   `inert` attribute alongside `hidden`/`aria-hidden` so descendants
+   are also removed from the tab order and accessibility tree. */
+function hideOverlay(el, { returnFocus } = {}) {
+  if (!el) return;
+  if (el.contains(document.activeElement) && document.activeElement && document.activeElement.blur) {
+    document.activeElement.blur();
+  }
+  if (returnFocus && returnFocus.focus) { try { returnFocus.focus(); } catch { /* ignore */ } }
+  el.setAttribute("aria-hidden", "true");
+  try { el.inert = true; } catch { /* older browsers */ }
+  el.hidden = true;
+}
+function showOverlay(el) {
+  if (!el) return;
+  el.hidden = false;
+  el.setAttribute("aria-hidden", "false");
+  try { el.inert = false; } catch { /* older browsers */ }
+}
+
 /* ---------- Modal ---------- */
 const UI = {
-  openModal() { $("#modal-backdrop").hidden = false; $("#modal").hidden = false; $("#modal").setAttribute("aria-hidden", "false"); },
-  closeModal() { $("#modal-backdrop").hidden = true; $("#modal").hidden = true; $("#modal").setAttribute("aria-hidden", "true"); }
+  _lastFocus: null,
+  openModal() {
+    this._lastFocus = document.activeElement;
+    $("#modal-backdrop").hidden = false;
+    showOverlay($("#modal"));
+  },
+  closeModal() { hideOverlay($("#modal"), { returnFocus: this._lastFocus }); this._lastFocus = null; $("#modal-backdrop").hidden = true; }
 };
 
 /* ---------- Dictionary link resolver (deep links + online) ---------- */
@@ -729,3 +863,86 @@ class SearchSelect {
     } else label.textContent = t("selected").replace("{n}", n);
   }
 }
+
+/* ============================================================
+   CustomDropdown — shared custom <select> renderer + binder.
+   Reuses the .custom-select CSS system (trigger button, animated
+   chevron, absolute menu) and is used by the Library sort/filter
+   bar, the Quiz material / order pickers and the Reader
+   typography sheet.
+
+   Options: { value, label, icon (svg string), html (trusted inner
+   HTML such as flag badges), bare (render only icon/html, no
+   <span class="cs-opt-label">) } — the chosen option's content is
+   mirrored into the trigger, opening one dropdown closes all
+   others and any outside click dismisses the open menu.
+   ============================================================ */
+const CustomDropdown = {
+  html(id, options, value, { cls = "" } = {}) {
+    const opts = options || [];
+    const cur = opts.find(o => o.value === value) || opts[0] || { value: "", label: "—" };
+    const chev = '<svg class="chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+    const optInner = (o) => {
+      let inner = o.icon || "";
+      if (o.html) inner += o.html;
+      if (!o.bare) inner += `<span class="cs-opt-label">${esc(o.label)}</span>`;
+      return inner;
+    };
+    return `
+      <div class="custom-select ${cls}" id="${esc(id)}" data-value="${esc(cur.value != null ? cur.value : "")}">
+        <button type="button" class="custom-select-btn set-select" id="${esc(id)}-btn" aria-haspopup="listbox" aria-expanded="false">
+          <span class="custom-select-value" id="${esc(id)}-value">${optInner(cur)}</span>
+          ${chev}
+        </button>
+        <div class="custom-select-menu" id="${esc(id)}-menu" role="listbox">
+          ${opts.map(o => `<button type="button" class="custom-select-opt" data-value="${esc(o.value != null ? o.value : "")}" role="option">${optInner(o)}</button>`).join("")}
+        </div>
+      </div>`;
+  },
+
+  bind(id, onChange) {
+    const root = $("#" + id);
+    if (!root) return;
+    const btn = $("#" + id + "-btn");
+    const menu = $("#" + id + "-menu");
+    if (!btn || !menu) return;
+    const setValueUI = (v) => {
+      const opt = [...menu.querySelectorAll(".custom-select-opt")].find(o => o.dataset.value === v);
+      const valBox = $("#" + id + "-value");
+      if (opt && valBox) valBox.innerHTML = opt.innerHTML;
+      menu.querySelectorAll(".custom-select-opt").forEach(o => o.classList.toggle("selected", o.dataset.value === v));
+      root.setAttribute("data-value", v);
+    };
+    setValueUI(root.dataset.value);
+    btn.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const open = menu.classList.toggle("open");
+      root.classList.toggle("open", open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) this.closeAll(root);
+    });
+    menu.querySelectorAll(".custom-select-opt").forEach(opt => opt.addEventListener("click", async () => {
+      const v = opt.dataset.value;
+      setValueUI(v);
+      this.close(root);
+      if (onChange) await onChange(v);
+    }));
+  },
+
+  close(root) {
+    root?.querySelector(".custom-select-menu")?.classList.remove("open");
+    root?.querySelector(".custom-select-btn")?.setAttribute("aria-expanded", "false");
+    root?.classList.remove("open");
+  },
+
+  closeAll(except) {
+    $$(".custom-select.open").forEach(r => { if (r !== except) this.close(r); });
+  }
+};
+
+/* A single delegated listener dismisses every open custom dropdown
+   (both CustomDropdown and the SettingsUI variants) on outside
+   clicks. */
+document.addEventListener("click", (e) => {
+  if (!e.target.closest || !e.target.closest(".custom-select")) CustomDropdown.closeAll();
+}, { capture: true });
