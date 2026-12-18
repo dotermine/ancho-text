@@ -1,12 +1,16 @@
 /* ============================================================
-   AnchoText v4.3 — core module
+   AnchoText v6 — core module
    Constants, state, DB, SRS engine, speech, settings, backup,
-   navigation, modal, dictionary deep links, SearchSelect.
+   navigation (with History API back-button support), modal,
+   external translator deep links, SearchSelect.
    Loaded after js/i18n.js and js/flags.js, before tab modules.
 
-   v4.3: alphabetically sorted language list, multi-transcription
-   helpers (trTypeLabel / normalizeTextJSON), robust speech
-   state handling, native-language + transcription-mode settings.
+   v6 changes:
+   - Light theme + new typography defaults (19/15/15px, 1.2, 8px)
+   - Study-language translator presets replaced with the
+     EXTERNAL_APPS / WEB_TRANSLATORS registry
+   - AppHistory: predictable hardware/browser Back handling for
+     tabs, the reader, sheets and modals
    ============================================================ */
 
 /* ---------- Supported text (content) languages ----------
@@ -88,35 +92,86 @@ function langFlagBadge(code, extra = "") {
   return flagBadge(code, extra);
 }
 
-/* ---------- Dictionary apps (native URI deep links) ----------
-   These launch the installed dictionary / translator apps
-   directly instead of opening a website. */
-const DICT_APP_PRESETS = [
-  { id: "apple-dict", name: "Apple Dictionary", url: "dict://{word}" },
-  { id: "google-translate-app", name: "Google Translate (app)", url: "googletranslate://?sl={src}&tl={tgt}&text={word}" },
-  { id: "ms-translator-app", name: "Microsoft Translator (app)", url: "microsofttranslator://translate?from={src}&to={tgt}&text={word}" }
-];
-/* Old (v4.1) app-preset ids pointed at web URLs — remap them to the new deep links. */
-const LEGACY_APP_PRESET_MAP = {
-  google: "google-translate-app", yandex: "google-translate-app", microsoft: "ms-translator-app",
-  deepl: "google-translate-app", promt: "google-translate-app", itranslate: "google-translate-app"
-};
+/* ============================================================
+   External translator registry (single source of truth).
+   ============================================================
+   EXTERNAL_APPS — installed translation apps, launched through
+   native deep links (Android intent:// with the target package,
+   iOS custom scheme).
 
-/* ---------- Online services (web fallback) ---------- */
-const ONLINE_PRESETS = [
-  { id: "yandex", name: "Yandex Translate", url: "https://translate.yandex.com/?source_lang={src}&target_lang={tgt}&text={word}" },
-  { id: "google", name: "Google Translate", url: "https://translate.google.com/?sl={src}&tl={tgt}&text={word}&op=translate" },
-  { id: "deepl", name: "DeepL", url: "https://www.deepl.com/translator#{src}/{tgt}/{word}" },
-  { id: "reverso", name: "Reverso Context", url: "https://context.reverso.net/translation/{src}-{tgt}/{word}" },
-  { id: "promt", name: "PROMT.one", url: "https://www.translate.ru/translation/{src}-{tgt}/{word}" }
+   WEB_TRANSLATORS — browser-based fallback services.
+
+   Placeholders (interpolated by DictLinks.resolveTemplate):
+   {from} source language, {to} target language, {text} the
+   selected word/phrase (URL-encoded). */
+const EXTERNAL_APPS = [
+  {
+    id: 'google',
+    name: 'Google Translate',
+    android: 'intent://google.com{from}&tl={to}&text={text}&op=translate#Intent;scheme=https;package=com.google.android.apps.translate;end',
+    ios: 'googletranslate://?sl={from}&tl={to}&text={text}'
+  },
+  {
+    id: 'yandex',
+    name: 'Yandex Translate',
+    android: 'intent://translate.yandex.ru/?lang={from}-{to}&text={text}#Intent;scheme=https;package=ru.yandex.translate;end',
+    ios: 'yandextranslate://translate?lang={from}-{to}&text={text}'
+  },
+  {
+    id: 'deepl',
+    name: 'DeepL',
+    android: 'intent://deepl.com{from}/{to}/{text}#Intent;scheme=https;package=com.deepl.mobiletranslator;end',
+    ios: 'deepl://translate?source={from}&target={to}&text={text}'
+  },
+  {
+    id: 'microsoft',
+    name: 'Microsoft Translator',
+    android: 'ms-translator://translate?from={from}&to={to}&text={text}',
+    ios: 'ms-translator://translate?from={from}&to={to}&text={text}'
+  },
+  {
+    id: 'papago',
+    name: 'Naver Papago',
+    android: 'papago://translate?source={from}&target={to}&text={text}',
+    ios: 'papago://translate?source={from}&target={to}&text={text}'
+  }
 ];
 
-/* ---------- Defaults for per-section reset ---------- */
+const WEB_TRANSLATORS = [
+  {
+    id: 'web_google',
+    name: 'Google Translate (Web)',
+    url: 'https://google.com{from}&tl={to}&text={text}&op=translate'
+  },
+  {
+    id: 'web_yandex',
+    name: 'Яндекс Переводчик (Web)',
+    url: 'https://yandex.ru{from}&target_lang={to}&text={text}'
+  },
+  {
+    id: 'web_deepl',
+    name: 'DeepL (Web)',
+    url: 'https://deepl.com{from}/{to}/{text}'
+  },
+  {
+    id: 'web_bing',
+    name: 'Bing Translator (Web)',
+    url: 'https://bing.com{from}&to={to}&text={text}'
+  },
+  {
+    id: 'web_papago',
+    name: 'Naver Papago (Web)',
+    url: 'https://naver.com{from}&tk={to}&st={text}'
+  }
+];
+
+/* ---------- Defaults for per-section reset ----------
+   These are also the first-launch defaults for the whole app. */
 const DEFAULTS = {
-  general: { theme: "amoled", accent: "#3B82F6", uiLang: "en", nativeLang: "" },
+  general: { theme: "light", accent: "#3B82F6", uiLang: "en", nativeLang: "" },
   text: {
-    fontSize: 21, transcriptionFontSize: 14, translationFontSize: 15,
-    fontFamily: "serif", lineHeight: 1.7, paraSpacing: 22, textAlign: "left",
+    fontSize: 19, transcriptionFontSize: 15, translationFontSize: 15,
+    fontFamily: "serif", lineHeight: 1.2, paraSpacing: 8, textAlign: "left",
     showTranslation: true, highlightVocabulary: true, trActive: [0, 1]
   },
   dict: { studyLangs: [] },
@@ -174,14 +229,15 @@ const state = {
   texts: [],
   cards: [],
   settings: {
-    theme: "amoled",
+    /* First-launch defaults — mirror DEFAULTS (core.js) */
+    theme: "light",
     accent: "#3B82F6",
-    fontSize: 21,
-    transcriptionFontSize: 14,
+    fontSize: 19,
+    transcriptionFontSize: 15,
     translationFontSize: 15,
     fontFamily: "serif",
-    lineHeight: 1.7,
-    paraSpacing: 22,
+    lineHeight: 1.2,
+    paraSpacing: 8,
     textAlign: "left",
     showTranslation: true,
     /* Active transcription indices into the text's "tr" array */
@@ -206,13 +262,9 @@ const state = {
     quizOrderDir: "asc",
     /* Quiz study material: 'all' or a specific text id */
     quizMaterial: "all",
-    /* Per-language study config */
-    studyLangs: [],
-    /* Legacy global dict settings kept for backward-compatible resolution */
-    externalDictAppPreset: "google-translate-app",
-    externalWebPreset: "google",
-    externalDictAppCustom: [],
-    externalWebCustom: []
+    /* Per-language study config: [{ code, appPreset, appUri,
+       webPreset, dictUrl }] — see SettingsUI / DictLinks. */
+    studyLangs: []
   },
   currentReader: null,
   quiz: { state: "setup", queue: [], current: null, revealed: false, filterLang: null, reviewedCount: 0 },
@@ -506,11 +558,6 @@ const Settings = {
   async load() {
     const rows = await state.db.getAll("settings");
     rows.forEach(r => { if (r.key in state.settings) state.settings[r.key] = r.value; });
-    // migrate legacy app-preset ids (they used to be web URLs)
-    if (!DICT_APP_PRESETS.some(p => p.id === state.settings.externalDictAppPreset)) {
-      const mapped = LEGACY_APP_PRESET_MAP[state.settings.externalDictAppPreset];
-      state.settings.externalDictAppPreset = mapped || DICT_APP_PRESETS[0].id;
-    }
     this.apply();
   },
   async save(key, value) { state.settings[key] = value; await state.db.put("settings", { key, value }); this.apply(); },
@@ -613,12 +660,97 @@ const Backup = {
   }
 };
 
-/* ---------- Navigation ---------- */
+/* ============================================================
+   AppHistory — predictable Back-button navigation
+   ------------------------------------------------------------
+   Every user navigation (tab switch, reader, sheet, modal, sub-view)
+   pushes one entry on a stack synchronized with the browser History
+   API. The hardware/browser Back button pops the top entry and
+   closes it; closing a view from the UI consumes its own history
+   entry. When the stack is empty (root Library screen) Back leaves
+   the PWA, matching the standard Android behaviour.
+   ============================================================ */
+const AppHistory = {
+  stack: [],
+  /* Counter for popstate events we triggered ourselves via
+     history.back() when a view was closed from the UI. */
+  _suppress: 0,
+
+  init() {
+    window.addEventListener("popstate", () => {
+      if (this._suppress > 0) {
+        /* UI-initiated close: the entry was already removed from the
+           stack; just consume the event. */
+        this._suppress--;
+        return;
+      }
+      const top = this.stack.pop();
+      if (top) {
+        try { top.close(); } catch (err) { console.warn("[AppHistory] close failed:", err); }
+      }
+      /* Empty stack → root screen: do nothing so the browser is free
+         to leave the app (exit the PWA). */
+    });
+  },
+
+  /* Register a newly opened view. Re-opening an already-registered
+     view (e.g. another word in the same sheet) never stacks up. */
+  push(id, close) {
+    if (this.stack.some((e) => e.id === id)) return;
+    this.stack.push({ id, close });
+    history.pushState({ anchotextView: id }, "", location.href);
+  },
+
+  /* Called by a view's own close routine (X button, backdrop tap,
+     Escape, save/cancel…). Consumes exactly one history entry. */
+  close(id) {
+    const idx = this.stack.findIndex((e) => e.id === id);
+    if (idx === -1) return;
+    if (idx === this.stack.length - 1) {
+      this.stack.pop();
+      this._suppress++;
+      history.back();
+    } else {
+      /* Implicitly dismissed view (not on top) — dropping it from
+         the stack is enough; closing it again is a no-op. */
+      this.stack.splice(idx, 1);
+    }
+  }
+};
+
+/* ============================================================
+   Navigation
+   ============================================================ */
 const Nav = {
   currentTab: "library",
+  /* Tab the user was on before opening the Read tab (no list screen
+     there — the reader overlay opens instead). */
+  _preReadTab: "library",
+
+  /* UI entry point (tab bar taps). Pushes a history entry so the
+     Back button returns to the previous tab. */
   switch(tab) {
-    /* Leaving the Read context hides the reader overlay without
-       navigation (Reader.close() drives the navigation itself). */
+    if (tab === "read") {
+      /* Re-tapping Read while the reader is open does nothing. */
+      if (this.currentTab === "read" && typeof Reader !== "undefined" && Reader.isVisible()) return;
+      if (this.currentTab !== "read") {
+        this._preReadTab = this.currentTab;
+        AppHistory.push("tab:read", () => this.switchInternal(this._preReadTab || "library"));
+      }
+      this.switchInternal("read");
+      return;
+    }
+    if (tab === this.currentTab) { this.switchInternal(tab); return; }
+    const prev = this.currentTab;
+    AppHistory.push("tab:" + tab, () => this.switchInternal(prev));
+    this.switchInternal(tab);
+  },
+
+  /* Restore navigation (back button / programmatic): never pushes
+     history entries, so the stack stays in sync. */
+  switchInternal(tab) {
+    /* Leaving the Read context hides the reader overlay; the
+     reader's own history entry is consumed inside hideView(). */
     if (tab !== "read" && typeof Reader !== "undefined" && Reader.isVisible()) Reader.hideView();
     $$(".screen").forEach(s => s.classList.remove("active"));
     const screen = $(`#screen-${tab}`); if (screen) screen.classList.add("active");
@@ -664,59 +796,112 @@ const UI = {
   _lastFocus: null,
   openModal() {
     this._lastFocus = document.activeElement;
+    AppHistory.push("modal", () => UI.closeModal());
     $("#modal-backdrop").hidden = false;
     showOverlay($("#modal"));
   },
-  closeModal() { hideOverlay($("#modal"), { returnFocus: this._lastFocus }); this._lastFocus = null; $("#modal-backdrop").hidden = true; }
+  closeModal() {
+    AppHistory.close("modal");
+    hideOverlay($("#modal"), { returnFocus: this._lastFocus });
+    this._lastFocus = null;
+    $("#modal-backdrop").hidden = true;
+  }
 };
 
-/* ---------- Dictionary link resolver (deep links + online) ---------- */
+/* ============================================================
+   DictLinks — external translator resolver
+   ------------------------------------------------------------
+   Per-language configuration comes from state.settings.studyLangs:
+     { code, appPreset, appUri, webPreset, dictUrl }
+   - appPreset: EXTERNAL_APPS id ("google", "deepl", …)
+   - appUri:    custom template overriding the preset
+   - webPreset: WEB_TRANSLATORS id ("web_google", …)
+   - dictUrl:   custom template overriding the preset
+   ============================================================ */
 const DictLinks = {
-  resolveTemplate(template, word, src, tgt) {
-    const from = src || "";
-    const to = tgt || "";
-    return String(template || "")
-      .replace(/\{word\}/g, encodeURIComponent(word))
-      .replace(/\{text\}/g, encodeURIComponent(word))
-      .replace(/\{src\}/g, encodeURIComponent(from))
-      .replace(/\{from\}/g, encodeURIComponent(from))
-      .replace(/\{tgt\}/g, encodeURIComponent(to))
-      .replace(/\{to\}/g, encodeURIComponent(to))
-      .replace(/\{lang\}/g, encodeURIComponent(to || from));
+  /* Each bundled template embeds {from} right after a bare domain
+     (e.g. "google.com{from}&tl=…"), so every service supplies its own
+     query/path opener. When {from} appears inside an existing query
+     (after "?", "&", "=", "-" or "/"), the plain language code is
+     used instead — see resolveTemplate(). */
+  _FROM_CONNECTORS: {
+    google: (src) => "?sl=" + src,
+    web_google: (src) => "?sl=" + src,
+    web_yandex: (src) => "?source_lang=" + src,
+    deepl: (src) => "/translator#" + src,
+    web_deepl: (src) => "/translator#" + src,
+    web_bing: (src) => "/translator?from=" + src,
+    web_papago: (src) => "?sk=" + src
   },
+
+  appEntry(id) { return EXTERNAL_APPS.find(a => a.id === id) || null; },
+  webEntry(id) { return WEB_TRANSLATORS.find(w => w.id === id) || null; },
+
+  isAndroid() { return /Android/i.test(navigator.userAgent || ""); },
+
   langCfg(langCode) {
     const code = String(langCode || "").split("-")[0].toLowerCase();
     return (state.settings.studyLangs || []).find(l => String(l.code || "").toLowerCase() === code) || null;
   },
+
+  /* Android uses the intent:// deep link, iOS the custom scheme. */
   appTemplate(langCode) {
+    const fallback = this.appEntry("google");
+    const base = fallback && (this.isAndroid() ? fallback.android : fallback.ios);
     const cfg = this.langCfg(langCode);
     if (cfg) {
-      if (cfg.appUriMode === "custom" && cfg.appUri) return cfg.appUri;
-      const preset = DICT_APP_PRESETS.find(p => p.id === (cfg.appUriPreset || cfg.appUri));
-      if (preset) return preset.url;
-      if (cfg.appUri) return cfg.appUri;
+      if (cfg.appUri) return { id: cfg.appPreset, template: cfg.appUri };
+      const entry = this.appEntry(cfg.appPreset) || fallback;
+      if (entry) return { id: entry.id, template: this.isAndroid() ? entry.android : entry.ios };
     }
-    const custom = (state.settings.externalDictAppCustom || []).find(c => c.id === state.settings.externalDictAppPreset);
-    if (custom) return custom.url;
-    let preset = DICT_APP_PRESETS.find(p => p.id === state.settings.externalDictAppPreset);
-    if (!preset) preset = DICT_APP_PRESETS.find(p => p.id === LEGACY_APP_PRESET_MAP[state.settings.externalDictAppPreset]);
-    return (preset || DICT_APP_PRESETS[0]).url;
+    return { id: fallback ? fallback.id : null, template: base || "" };
   },
+
   webTemplate(langCode) {
+    const fallback = this.webEntry("web_google");
     const cfg = this.langCfg(langCode);
     if (cfg) {
-      if (cfg.dictUrlMode === "custom" && cfg.dictUrl) return cfg.dictUrl;
-      const preset = ONLINE_PRESETS.find(p => p.id === (cfg.dictUrlPreset || cfg.dictUrl));
-      if (preset) return preset.url;
-      if (cfg.dictUrl) return cfg.dictUrl;
+      if (cfg.dictUrl) return { id: cfg.webPreset, template: cfg.dictUrl };
+      const entry = this.webEntry(cfg.webPreset) || fallback;
+      if (entry) return { id: entry.id, template: entry.url };
     }
-    const custom = (state.settings.externalWebCustom || []).find(c => c.id === state.settings.externalWebPreset);
-    if (custom) return custom.url;
-    const preset = ONLINE_PRESETS.find(p => p.id === state.settings.externalWebPreset) || ONLINE_PRESETS[0];
-    return preset.url;
+    return { id: fallback ? fallback.id : null, template: fallback ? fallback.url : "" };
   },
-  openApp(word, src, tgt) { openExternal(this.resolveTemplate(this.appTemplate(src), word, src, tgt)); },
-  openWeb(word, src, tgt) { openExternal(this.resolveTemplate(this.webTemplate(src), word, src, tgt)); }
+
+  /* Interpolate {word}/{text}/{from}/{to}/{src}/{tgt}/{lang} into a
+     template. {text} is URL-encoded; language codes stay readable
+     so they can be used both as plain codes and inside connector
+     fragments. Unsupported placeholders are left untouched. */
+  resolveTemplate(template, id, word, src, tgt) {
+    const from = String(src || "auto").split("-")[0];
+    const to = String(tgt || "en").split("-")[0];
+    const connector = this._FROM_CONNECTORS[id];
+    const encoded = encodeURIComponent(String(word || ""));
+    return String(template || "")
+      .replace(/\{word\}/g, encoded)
+      .replace(/\{text\}/g, encoded)
+      .replace(/\{src\}/g, from)
+      .replace(/\{from\}/g, (match, offset, str) => {
+        /* Embedded in an existing query/path ("?…={from}", "{from}-{to}")
+           → plain code; glued to a bare domain → service connector. */
+        const prev = offset > 0 ? str[offset - 1] : "";
+        const embedded = /[?&=\-/]/.test(prev);
+        if (embedded || !connector) return from;
+        return connector(from);
+      })
+      .replace(/\{tgt\}/g, to)
+      .replace(/\{to\}/g, to)
+      .replace(/\{lang\}/g, to || from);
+  },
+
+  openApp(word, src, tgt) {
+    const { id, template } = this.appTemplate(src);
+    openExternal(this.resolveTemplate(template, id, word, src, tgt));
+  },
+  openWeb(word, src, tgt) {
+    const { id, template } = this.webTemplate(src);
+    openExternal(this.resolveTemplate(template, id, word, src, tgt));
+  }
 };
 
 /* ============================================================

@@ -738,6 +738,27 @@
     else I18N[lang] = EXTRA_V5[lang];
   });
 
+  /* ---------- v6 additions (study-language translator
+     configurator in Settings) — merged after the v5 extras.
+     Languages without an entry fall back to English via t(). */
+  const EXTRA_V6 = {
+    en: {
+      translation_app: "Translation app",
+      web_translator: "Web translator",
+      custom_template: "Custom…"
+    },
+    ru: {
+      translation_app: "Приложение-переводчик",
+      web_translator: "Веб-переводчик",
+      custom_template: "Своё…"
+    }
+  };
+
+  Object.keys(EXTRA_V6).forEach((lang) => {
+    if (typeof I18N[lang] === "object" && I18N[lang] !== null) Object.assign(I18N[lang], EXTRA_V6[lang]);
+    else I18N[lang] = EXTRA_V6[lang];
+  });
+
   /* ---------- Plural labels: "1 text / 2 texts", "5 слов" ----------
      Uses Intl.PluralRules for the active UI language and falls back
      to English forms when a language has no entry here. */

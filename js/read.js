@@ -1,24 +1,16 @@
 /* ============================================================
-   AnchoText v5 — Read tab module
+   AnchoText v6 — Read tab module
    Direct-to-reader navigation (no list screen), Reader with the
    floating corner control hub + compact typography bottom sheet,
    word sheet, unknown-word action bar + New Word modal, selection
-   handling, fallback dictionary menu and the TXT → Excel → JSON
-   import wizard.
+   handling, and the TXT → Excel → JSON import wizard.
 
-   v5 changes:
-   - ReadTab.open(): tapping the Read tab opens the most recently
-     read text at its saved scroll position (or the first Library
-     text, or an empty-state CTA to the Library).
-   - Reader.close() returns to the Library tab; leaving the Read
-     context hides the reader via Reader.hideView().
-   - The old full-width player bar + settings popover are replaced
-     by the corner hub (audio capsule stays expanded while playing)
-     and the typography bottom sheet.
-   - Transcription toggles render one hub button per root "tr"
-     type (あ / Rō / [ə] …) instead of a single cyclic button.
-   - The reader preserves its scroll position across re-renders,
-   and scrollPos is persisted per text.
+   v6 changes:
+   - History API integration: the reader, word sheet, unknown-word
+     bar, New Word modal and typography sheet register with
+     AppHistory so the Back button always closes the top view.
+   - Removed the dead FallbackMenu (superseded by the word sheet and
+     the unknown-word bar) and the duplicate phrase-card handler.
    ============================================================ */
 
 /* ---------- Read tab: direct-to-reader ---------- */
@@ -71,6 +63,9 @@ const Reader = {
     try { view.inert = false; } catch { /* older browsers */ }
     requestAnimationFrame(() => view.classList.add("open"));
 
+    /* Back button closes the reader. */
+    AppHistory.push("reader", () => Reader.dismiss());
+
     /* Corner hub: reset the menu, keep the audio capsule only if
        playback is somehow active. */
     $("#corner-hub")?.classList.remove("hidden");
@@ -93,17 +88,30 @@ const Reader = {
     this.updateSpeedBtn();
   },
 
-  /* Closing the reader returns to the Library tab. */
+  /* Closing the reader (✕ button, empty-state CTA) returns to the
+     Library tab and consumes the reader's history entry. */
   close() {
     this._saveScroll();
+    this.dismiss();
+    AppHistory.close("reader");
+  },
+
+  /* Back button / programmatic dismissal: hide the reader, consume
+     the transient "tab:read" entry and return to the Library tab. */
+  dismiss() {
+    if (!this.isVisible()) return;
     this.hideView();
-    Nav.switch("library");
+    AppHistory.close("tab:read");
+    Nav.switchInternal("library");
   },
 
   /* Hide the reader overlay without navigating away — used when a
      different tab is selected while reading. */
   hideView() {
     if (!this.isVisible()) return;
+    /* Consume the reader's history entry (no-op when already popped
+       by the Back-button handler). */
+    AppHistory.close("reader");
     this._saveScroll();
     Speech.cancel();
     this.playing = false;
@@ -147,6 +155,8 @@ const Reader = {
     view.setAttribute("aria-hidden", "false");
     try { view.inert = false; } catch { /* older browsers */ }
     requestAnimationFrame(() => view.classList.add("open"));
+    /* Back button leaves the empty-state reader as well. */
+    AppHistory.push("reader", () => Reader.dismiss());
     $("#reader-content").innerHTML = `
       <div class="empty-state reader-empty">
         <svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
@@ -286,6 +296,9 @@ const Reader = {
       });
     });
 
+    /* Tap a phrase (not a word): collapse the hub menu and, when the
+       tap was not part of a drag/selection, jump the karaoke cursor
+       to that sentence. */
     $$(".phrase-card", container).forEach(el => {
       el.addEventListener("click", (e) => {
         if (Date.now() - (window._sheetClosedAt || 0) < 350) return;
@@ -293,23 +306,12 @@ const Reader = {
         /* Tapping the text collapses the corner hub menu (the audio
            capsule stays visible while playback is running). */
         this.hubClose();
-        if (window.getSelection()?.toString().trim()) return;
-        this.jumpTo(parseInt(el.dataset.idx, 10));
-      });
-    });
-
-
-    $$(".phrase-card", container).forEach(el => {
-      el.addEventListener("click", (e) => {
-        if (Date.now() - (window._sheetClosedAt || 0) < 350) return;
-        if (e.target.closest(".word")) return;
         const moved = Math.hypot(e.clientX - downX, e.clientY - downY) > 6;
         const selText = window.getSelection()?.toString().trim();
         if (moved || selText || window.TextSelection?.isActive()) return;
         this.jumpTo(parseInt(el.dataset.idx, 10));
       });
     });
-  
   },
 
   /* ============================================================
@@ -526,133 +528,24 @@ function trTypeIcon(ty) {
 }
 
 /* ============================================================
-   SELECTION POPUP
+   TEXT SELECTION (compatibility shim)
+   The legacy floating selection popup was replaced by the
+   char-drag selection below; keep the object present as a no-op
+   because several call sites still reference it defensively
+   (window.TextSelection?.isActive(), Reader.hideView()…).
    ============================================================ */
 const TextSelection = {
-  _active: false,
-  show(x, y) {
-    const sel = window.getSelection(); const text = sel.toString().trim(); if (!text) return;
-    const popup = $("#sel-popup"); if (!popup) return;
-    popup.hidden = false;
-    const rect = popup.getBoundingClientRect(); const pad = 12;
-    let left = x - rect.width / 2; let top = y - rect.height - 12;
-    if (left < pad) left = pad;
-    if (left + rect.width > window.innerWidth - pad) left = window.innerWidth - rect.width - pad;
-    if (top < pad) top = y + 20;
-    popup.style.left = left + "px"; popup.style.top = top + "px";
-    popup._selection = text; this._active = true;
-    $$(".sel-btn", popup).forEach(btn => { btn.onclick = (e) => { e.stopPropagation(); this.handle(btn.dataset.act, text); }; });
-  },
-  hide() { const p = $("#sel-popup"); if (p) p.hidden = true; this._active = false; },
-  isActive() { return this._active; },
-  handle(action, text) {
-    if (action === "copy") { navigator.clipboard?.writeText(text).then(() => toast(t("copied"))); }
-    else if (action === "share") { if (navigator.share) navigator.share({ text }).catch(() => {}); else { navigator.clipboard?.writeText(text); toast(t("copied")); } }
-    else if (action === "lookup") {
-      const src = Reader.text?.src || "en"; const tgt = Reader.text?.tgt || "ru";
-      DictLinks.openApp(text, src, tgt);
-    } else if (action === "add") {
-      const key = text.toLowerCase().trim();
-      const entry = Reader.wordMap.get(key);
-      if (!entry || !String(entry.translation || "").trim()) {
-        const si = Reader.sentences.findIndex(s => s.src.toLowerCase().includes(key));
-        NewWord.open(text, si);
-      } else {
-        this.addToStudy(text);
-      }
-    }
-    this.hide(); window.getSelection()?.removeAllRanges();
-  },
-  async addToStudy(text) {
-    if (!Reader.text) { toast("No active reader"); return; }
-    const key = text.toLowerCase().trim();
-    const entry = Reader.wordMap.get(key);
-    const existing = state.cards.find(c => c.word.toLowerCase() === key && c.src === Reader.text.src);
-    if (existing) { toast(t("already_in_srs")); return; }
-    const card = {
-      id: uid(), textId: Reader.text.id, src: Reader.text.src, tgt: Reader.text.tgt, word: text,
-      transcription: Reader.activeTrStrings(entry?.transcriptions).join(" / "),
-      translation: entry?.translation || "",
-      example: "", exampleTranslation: "",
-      interval: 1, easeFactor: 2.5, repetitions: 0, nextReview: Date.now(),
-      createdAt: Date.now(), addedVia: "reader"
-    };
-    for (let i = 0; i < Reader.sentences.length; i++) {
-      if (Reader.sentences[i].src.toLowerCase().includes(key)) { card.example = Reader.sentences[i].src; card.exampleTranslation = Reader.sentences[i].tgt; break; }
-    }
-    await state.db.put("cards", card); state.cards.push(card);
-    await Backup.snapshot("add-card", { force: true });
-    toast(t("added_to_srs")); Reader.render();
-  }
+  show() { /* superseded by char-drag selection */ },
+  hide() { /* superseded by char-drag selection */ },
+  isActive() { return false; }
 };
 window.TextSelection = TextSelection;
-
-let _selTimer = null;
-document.addEventListener("selectionchange", () => {
-  clearTimeout(_selTimer);
-  _selTimer = setTimeout(() => {
-    const sel = window.getSelection();
-    const text = sel?.toString().trim();
-    const container = $("#reader-content");
-    if (!text || !sel.rangeCount || !container?.contains(sel.anchorNode)) {
-      if (TextSelection.isActive()) TextSelection.hide();
-      return;
-    }
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
-    if (rect.width > 0 || rect.height > 0) {
-      UnknownBar.hide();
-      TextSelection.show(rect.left + rect.width / 2, rect.top);
-    }
-  }, 180);
-});
-
-document.addEventListener("pointerdown", (e) => {
-  if (!TextSelection.isActive()) return;
-  if (e.target.closest("#sel-popup")) return;
-  if (window.getSelection()?.toString().trim()) return;
-  TextSelection.hide();
-});
-
-/* ============================================================
-   FALLBACK MENU (kept for compatibility — external dictionary
-   actions are now also available from the word sheet)
-   ============================================================ */
-const FallbackMenu = {
-  _word: "", _lang: "", _tgt: "",
-  open(word, langCode, tgtCode) {
-    this._word = word; this._lang = langCode; this._tgt = tgtCode;
-    $("#fallback-word").textContent = word;
-    $("#fallback-hint").textContent = t("fallback_no_data");
-    $("#fallback-menu-backdrop").hidden = false;
-    const menu = $("#fallback-menu");
-    menu.hidden = false; menu.setAttribute("aria-hidden", "false");
-  },
-  close() {
-    $("#fallback-menu-backdrop").hidden = true;
-    const menu = $("#fallback-menu");
-    menu.hidden = true; menu.setAttribute("aria-hidden", "true");
-  },
-  share() {
-    const word = this._word;
-    if (navigator.share) navigator.share({ text: word }).catch(() => {});
-    else navigator.clipboard?.writeText(word).then(() => toast(t("copied")));
-    this.close();
-  },
-  openDictApp() {
-    DictLinks.openApp(this._word, this._lang, this._tgt);
-    this.close();
-  },
-  openWebService() {
-    DictLinks.openWeb(this._word, this._lang, this._tgt);
-    this.close();
-  }
-};
 
 /* ============================================================
    WORD SHEET — known words (present in the JSON dictionary).
    Shows the transcriptions that are currently active (same
    visibility settings as the main text) and the same external
-   dictionary actions as the fallback menu.
+   translator actions as the unknown-word bar.
    ============================================================ */
 const WordSheet = {
   open(key, raw, langCode, tgtCode, sentenceIdx) {
@@ -720,9 +613,13 @@ const WordSheet = {
     $("#word-sheet").hidden = false;
     $("#word-sheet").setAttribute("aria-hidden", "false");
     try { $("#word-sheet").inert = false; } catch { /* older browsers */ }
+    /* Back button closes the word sheet. */
+    AppHistory.push("word-sheet", () => WordSheet.close());
   },
   close() {
     const sheet = $("#word-sheet");
+    if (!sheet || sheet.hidden) return;
+    AppHistory.close("word-sheet");
     /* Blur the active descendant before hiding so aria-hidden
        never traps focus; restore focus to the reader afterwards. */
     if (sheet && sheet.contains(document.activeElement) && document.activeElement && document.activeElement.blur) {
@@ -736,7 +633,6 @@ const WordSheet = {
   }
 };
 
-
 /* ============================================================
    UNKNOWN WORD ACTION BAR (#uwBar)
    Shown next to a word that is absent from the JSON dictionary.
@@ -745,10 +641,8 @@ const WordSheet = {
    ============================================================ */
 
 /* ============================================================
-   UNKNOWN WORD SHEET (#uwBar)
-   ============================================================ */
-/* ============================================================
    UNKNOWN WORD BOTTOM SHEET (#uwBar)
+   Shown next to a word that is absent from the JSON dictionary.
    ============================================================ */
 const UnknownBar = {
   _word: "", _raw: "", _si: -1, _visible: false,
@@ -839,11 +733,15 @@ const UnknownBar = {
     bar.hidden = false;
     bar.setAttribute("aria-hidden", "false");
     try { bar.inert = false; } catch { /* older browsers */ }
+    /* Back button dismisses the unknown-word sheet. */
+    AppHistory.push("unknown-bar", () => UnknownBar.hide());
   },
 
   hide() {
     const bar = document.getElementById("uwBar");
     const bd = document.getElementById("uw-backdrop");
+    if (!bar || (bar.hidden && !this._visible)) return;
+    AppHistory.close("unknown-bar");
     if (bar && bar.contains(document.activeElement) && document.activeElement && document.activeElement.blur) {
       document.activeElement.blur();
     }
@@ -859,22 +757,16 @@ const UnknownBar = {
   isVisible() { return !!this._visible; }
 };
 
-
-
-
 /* ============================================================
    NEW WORD MODAL (#uwBg)
    Saves an unknown word (with transcription / translation /
-   context sentence + its translation) into the app dictionary
-   storage (IndexedDB "cards"). The word immediately becomes
-   known (highlighted in text) and appears in the Quiz tab.
-   ============================================================ */
-
-/* ============================================================
-   NEW WORD MODAL (#uwBg)
+   context sentence + its translation) into the study storage
+   (IndexedDB "cards"). The word immediately becomes known
+   (highlighted in text) and appears in the Quiz tab.
    ============================================================ */
 const NewWord = {
   _si: -1,
+  _open: false,
 
   _ensureDOM() {
     let bd = document.getElementById("uw-bg-backdrop");
@@ -943,15 +835,21 @@ const NewWord = {
     modal.hidden = false;
     modal.setAttribute("aria-hidden", "false");
     try { modal.inert = false; } catch { /* older browsers */ }
+    this._open = true;
+    /* Back button closes the New Word modal. */
+    AppHistory.push("new-word", () => NewWord.close());
     setTimeout(() => $("#nwTr")?.focus?.(), 50);
   },
 
   close() {
     const bd = document.getElementById("uw-bg-backdrop");
     const modal = document.getElementById("uwBg");
+    if (!modal || (modal.hidden && !this._open)) return;
+    AppHistory.close("new-word");
     if (modal && modal.contains(document.activeElement) && document.activeElement && document.activeElement.blur) {
       document.activeElement.blur();
     }
+    this._open = false;
     if (bd) bd.hidden = true;
     if (modal) {
       modal.hidden = true;
@@ -1016,12 +914,15 @@ const TypeSheet = {
     sheet.hidden = false;
     sheet.setAttribute("aria-hidden", "false");
     requestAnimationFrame(() => sheet.classList.add("in"));
+    /* Back button closes the typography sheet. */
+    AppHistory.push("type-sheet", () => TypeSheet.close());
   },
 
   close() {
     const sheet = $("#type-sheet");
     const backdrop = $("#type-sheet-backdrop");
     if (!sheet || sheet.hidden) return;
+    AppHistory.close("type-sheet");
     sheet.classList.remove("in");
     if (backdrop) backdrop.hidden = true;
     setTimeout(() => { sheet.hidden = true; sheet.setAttribute("aria-hidden", "true"); }, 220);
@@ -1231,7 +1132,6 @@ const ImportWizard = {
     });
   },
 
-
   parseTxt(text, src) {
     const raw = [];
     for (const para of String(text || "").split(/\n+/)) {
@@ -1357,7 +1257,10 @@ const ImportWizard = {
 };
 
 /* ============================================================
-   ЕДИНЫЙ КОНТРОЛЛЕР ЗАКРЫТИЯ ВСЕХ ШТОРОК
+   UNIFIED SHEET DISMISSAL CONTROLLER
+   One capture-phase pointerdown handler closes whichever word
+   sheet / unknown-word sheet is open when the user taps outside
+   it, without letting the tap leak through to the reader below.
    ============================================================ */
 (function setupSheetDismiss() {
   window._dismissingSheet = false;
@@ -1413,18 +1316,11 @@ const ImportWizard = {
   });
 })();
 
-
 /* ============================================================
-   CHAR DRAG SELECTION — ВЫДЕЛЕНИЕ СЛОВ И ЧАСТЕЙ СЛОВ В .original-text
+   CHAR DRAG SELECTION — select words and word fragments inside
+   .original-text (replaces the legacy selection popup).
    ============================================================ */
 (function enableCharDragSelection() {
-  const oldPopup = document.getElementById("sel-popup");
-  if (oldPopup) oldPopup.remove();
-  if (window.TextSelection) {
-    TextSelection.show = () => {};
-    TextSelection.hide = () => {};
-    TextSelection.isActive = () => false;
-  }
 
   const getCaretInOriginal = (x, y, activeBlock) => {
     let range = null;
@@ -1452,13 +1348,13 @@ const ImportWizard = {
   let touchHoldTimer = null;
   let startX = 0, startY = 0;
 
-  // Блокируем скролл страницы на телефоне, когда началось выделение
+  // Block page scrolling on touch devices while a selection drag is active.
   document.addEventListener("touchmove", (e) => {
     if (dragging) e.preventDefault();
   }, { capture: true, passive: false });
 
   document.addEventListener("pointerdown", (e) => {
-    // Если жест только что закрыл шторку — не начинаем выделение
+    // A gesture has just dismissed a sheet — never start a selection.
     if (window._dismissingSheet) return;
 
     const block = e.target?.closest?.("#reader-content .original-text");
@@ -1540,7 +1436,7 @@ const ImportWizard = {
       if (text) {
         const si = activeBlock?.closest?.(".phrase-card")?.dataset?.idx ?? "-1";
         WordSheet.close();
-        // Временно разрешаем показ UnknownBar для выделенного фрагмента
+        // Allow the unknown-word sheet to appear for the selected fragment.
         window._dismissingSheet = false;
         UnknownBar.show({ dataset: { raw: text, si: String(si) }, textContent: text });
       }

@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#000000" />
+<meta name="theme-color" content="#f9f9fb" />
 <title>AnchoText</title>
 <link rel="manifest" href="manifest.json" />
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
 <link rel="apple-touch-icon" href="icons/icon-192.png" />
 <link rel="stylesheet" href="style.css" />
 </head>
-<body data-theme="amoled">
+<body data-theme="light">
 
 <!-- ========== SCREENS ========== -->
 <main id="app">
@@ -152,26 +152,6 @@
 <div id="word-sheet-backdrop" hidden></div>
 <div id="word-sheet" hidden aria-hidden="true" inert>
   <div id="word-sheet-body"></div>
-</div>
-
-<!-- ========== FALLBACK MENU ========== -->
-<div id="fallback-menu-backdrop" hidden></div>
-<div id="fallback-menu" hidden aria-hidden="true" inert>
-  <div id="fallback-word" class="word-title"></div>
-  <div id="fallback-hint" class="settings-item-sub"></div>
-  <div class="fallback-actions">
-    <button class="btn btn-secondary" id="fb-dict-app" data-i18n="open_dictionary_app">Dictionary app</button>
-    <button class="btn btn-primary" id="fb-web" data-i18n="open_online">Online service</button>
-    <button class="btn btn-ghost" id="fb-share" data-i18n="share">Share</button>
-  </div>
-</div>
-
-<!-- ========== SELECTION POPUP ========== -->
-<div id="sel-popup" hidden>
-  <button class="sel-btn" data-act="lookup" data-i18n="lookup">Look up</button>
-  <button class="sel-btn" data-act="share" data-i18n="share">Share</button>
-  <button class="sel-btn" data-act="copy" data-i18n="copy">Copy</button>
-  <button class="sel-btn" data-act="add" data-i18n="add_to_study">Add</button>
 </div>
 
 <!-- ========== MODAL ========== -->

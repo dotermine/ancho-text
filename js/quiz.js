@@ -360,6 +360,8 @@ const Quiz = {
     state.quiz.revealed = false;
     state.quiz.typed = { value: "", submitted: false, result: null };
     state.quiz.mode = this.pickMode();
+    /* Back button ends the session and returns to the setup screen. */
+    AppHistory.push("quiz-active", () => Quiz.backToSetup());
     this.renderActive();
   },
 
@@ -622,6 +624,10 @@ const Quiz = {
   },
 
   backToSetup() {
+    /* Consumes the session's history entry when leaving via the UI
+       (X button, finished queue); the Back-button path is already
+       popped by AppHistory. */
+    AppHistory.close("quiz-active");
     state.quiz.state = "setup";
     state.quiz.queue = [];
     state.quiz.current = null;
